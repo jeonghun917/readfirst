@@ -236,11 +236,17 @@ function vocabularyProblems(map, files, p) {
 // values, not new fields. An entry may name the check every such entry gets (`check`) and a regular expression for the
 // declarations that opt out (`unless`). What must hold is a rule, not a model: an entry open on purpose is a rule with
 // flow.must ["public"]. Built-in facts (Django, NestJS, a 401 answer) are not written here; the tool knows them.
-export const MODEL_ROLES = ['entry', 'check', 'sink', 'neutral'];
-const MATCH_KEYS = ['call', 'decorator', 'within', 'extends', 'file'];
+// Since 0.35.0 a row may also say what a value is (`is` "value"): `match.attribute` names an attribute after what holds
+// it (`request.event`, as the code writes it) and `of` the class it is an object of (`Event`). It is for a value the
+// code sets in one place and uses in another with nothing on the way that says what it is: a row a middleware puts on
+// the request. A tool that reads the code takes it as said, so `evidence` is a line that sets it.
+export const MODEL_ROLES = ['entry', 'check', 'sink', 'neutral', 'value'];
+const MATCH_KEYS = ['call', 'decorator', 'within', 'extends', 'file', 'attribute'];
+const ATTRIBUTE = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*){1,5}$/u;
+const CLASS_NAME = /^[A-Za-z_$][\w$]{0,99}$/u;
 export const MAX_MODELS = 400;
 // What a model row matches, for messages and read lists.
-export const modelName = (m) => (isRecord(m?.match) ? m.match.call ?? m.match.decorator ?? m.match.extends ?? m.match.file ?? null : null);
+export const modelName = (m) => (isRecord(m?.match) ? m.match.call ?? m.match.decorator ?? m.match.extends ?? m.match.file ?? m.match.attribute ?? null : null);
 function modelProblems(map, files, p) {
   if (!Array.isArray(map.models)) { p.push('models: a list'); return; }
   if (map.models.length > MAX_MODELS) p.push(`models: at most ${MAX_MODELS}`);
@@ -249,16 +255,21 @@ function modelProblems(map, files, p) {
   map.models.forEach((m, i) => {
     const at = `models[${i}]`;
     if (!isRecord(m)) { p.push(`${at}: { match, is, kind?, evidence, why? }`); return; }
-    only(m, ['match', 'is', 'kind', 'check', 'unless', 'evidence', 'why'], at, p);
-    if (!isRecord(m.match)) p.push(`${at}.match: { call } or { decorator, within? } or { extends } or { file }`);
+    only(m, ['match', 'is', 'kind', 'check', 'unless', 'of', 'evidence', 'why'], at, p);
+    if (!isRecord(m.match)) p.push(`${at}.match: { call } or { decorator, within? } or { extends } or { file } or { attribute }`);
     else {
       only(m.match, MATCH_KEYS, `${at}.match`, p);
-      const picked = ['call', 'decorator', 'extends', 'file'].filter((k) => m.match[k] !== undefined);
-      if (picked.length !== 1) p.push(`${at}.match: exactly one of call, decorator, extends, file`);
-      else if (picked[0] === 'file' ? !text(m.match.file, 300) || !files.some(matcher([m.match.file])) : !nameOk(m.match[picked[0]])) p.push(`${at}.match.${picked[0]}: ${picked[0] === 'file' ? 'a pattern that matches a tracked file' : 'a name, "*" allowed'}`);
+      const picked = ['call', 'decorator', 'extends', 'file', 'attribute'].filter((k) => m.match[k] !== undefined);
+      if (picked.length !== 1) p.push(`${at}.match: exactly one of call, decorator, extends, file, attribute`);
+      else if (picked[0] === 'attribute') {
+        if (typeof m.match.attribute !== 'string' || !ATTRIBUTE.test(m.match.attribute)) p.push(`${at}.match.attribute: an attribute after what holds it, as the code writes it ("request.event"), names and dots only`);
+        if (m.is !== 'value') p.push(`${at}.match.attribute: only with is "value"`);
+      } else if (picked[0] === 'file' ? !text(m.match.file, 300) || !files.some(matcher([m.match.file])) : !nameOk(m.match[picked[0]])) p.push(`${at}.match.${picked[0]}: ${picked[0] === 'file' ? 'a pattern that matches a tracked file' : 'a name, "*" allowed'}`);
       if (m.match.within !== undefined && (m.match.decorator === undefined || !nameOk(m.match.within))) p.push(`${at}.match.within: the class decorator around it (only with decorator)`);
+      if (m.is === 'value' && m.match.attribute === undefined) p.push(`${at}.is "value": only with match.attribute`);
     }
     if (!MODEL_ROLES.includes(m.is)) p.push(`${at}.is: one of ${MODEL_ROLES.join(', ')}`);
+    if (m.is === 'value' ? typeof m.of !== 'string' || !CLASS_NAME.test(m.of) : m.of !== undefined) p.push(`${at}.of: the class the value is an object of${m.is === 'value' ? ', by its name ("Event")' : ' (only with is "value")'}`);
     if (m.kind !== undefined ? typeof m.kind !== 'string' || !ID.test(m.kind) : m.is === 'sink') p.push(`${at}.kind: lowercase letters, digits and "-"${m.is === 'sink' ? ' (db-write, money, ...), required for a sink' : ''}`);
     if (m.check !== undefined && (m.is !== 'entry' || !text(m.check, 100))) p.push(`${at}.check: the check every entry matched gets (only with is "entry")`);
     if (m.unless !== undefined) {
