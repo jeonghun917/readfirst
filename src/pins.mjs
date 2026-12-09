@@ -45,6 +45,7 @@ export const FIELD_SINCE = [
   ['rules[].flow', '0.20.0', (m) => (m.rules ?? []).some((r) => r?.flow !== undefined)],
   ['models', '0.22.0', (m) => m.models !== undefined],
   ['more than 500 flows', '0.25.0', (m) => Array.isArray(m.flows) && m.flows.length > 500],
+  ['models[].is "value"', '0.35.0', (m) => Array.isArray(m.models) && m.models.some((x) => x?.is === 'value')],
 ];
 
 // Fields the map uses that the pinned readfirst rejects, as problem lines for `check`.

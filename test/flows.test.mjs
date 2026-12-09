@@ -114,6 +114,35 @@ test('vocabulary since 0.21.0: entries, checksIf, notSinks, once and sources; re
   assert.match(md, /- `getBody` \(`src\/routes\/orders\.js:20`\) returns outside input/u);
 });
 
+// A value the code does not say in one place (0.35.0): a middleware puts a row on the request, and nothing on the
+// line that uses `request.event` says what it is. The map says it: the attribute, and the class it is an object of.
+test('models (0.35.0): a value an attribute holds, by its class', async () => {
+  const { pinProblems } = await import('../src/pins.mjs');
+  const row = { match: { attribute: 'request.event' }, is: 'value', of: 'Event', evidence: 'src/routes/orders.js:12', why: 'the event middleware sets it on every request' };
+  assert.deepEqual(mapProblems({ ...base(), models: [row] }, files), []);
+  const p = (m) => mapProblems({ ...base(), models: [m] }, files).join('\n');
+  assert.match(p({ ...row, of: undefined }), /models\[0\]\.of: the class the value is an object of/u);
+  assert.match(p({ ...row, of: 'app.models.Event' }), /models\[0\]\.of: the class the value is an object of/u);
+  assert.match(p({ ...row, of: '*' }), /models\[0\]\.of: the class/u);
+  assert.match(p({ ...row, match: { attribute: 'event' } }), /match\.attribute: an attribute after what holds it/u);
+  assert.match(p({ ...row, match: { attribute: 'request.*' } }), /match\.attribute: an attribute after what holds it/u);
+  assert.match(p({ ...row, match: { attribute: 'request.event()' } }), /match\.attribute: an attribute after what holds it/u);
+  assert.match(p({ ...row, match: { call: 'request.event' } }), /is "value": only with match\.attribute/u);
+  assert.match(p({ ...row, is: 'check' }), /match\.attribute: only with is "value"/u);
+  assert.match(p({ match: { call: 'requireRole' }, is: 'check', of: 'Event', evidence: 'src/routes/orders.js:7' }), /of: the class the value is an object of \(only with is "value"\)/u);
+  assert.match(p({ ...row, evidence: undefined }), /evidence: "file:line"/u);
+  assert.match(p({ ...row, match: { attribute: 'request.event', call: 'x' } }), /exactly one of call, decorator, extends, file, attribute/u);
+  const md = toMarkdown(readList({ map: { ...base(), models: [row] }, files, imports: [], targets: ['src/routes/orders.js'] }));
+  assert.match(md, /- `request\.event` \(`src\/routes\/orders\.js:12`\) holds an object of `Event`: the event middleware sets it/u);
+  const { map, changes } = fixMap({ ...base(), models: [row] }, files.filter((f) => f !== 'src/routes/orders.js'));
+  assert.equal(map.models, undefined);
+  assert.ok(changes.some((c) => /models: dropped request\.event \(src\/routes\/orders\.js gone\)/u.test(c)));
+  // A CLI before 0.35.0 fails such a map as an unknown field: `check` says so when the pinned one is older.
+  assert.match(pinProblems({ ...base(), models: [row] }, { version: '0.34.0', at: 'ci.yml' }).join('\n'), /models\[\]\.is "value" needs readfirst 0\.35\.0/u);
+  assert.deepEqual(pinProblems({ ...base(), models: [row] }, { version: '0.35.0', at: 'ci.yml' }), []);
+  assert.deepEqual(pinProblems({ ...base(), models: [{ match: { call: 'requireRole' }, is: 'check', evidence: 'src/routes/orders.js:7' }] }, { version: '0.22.0', at: 'ci.yml' }), [], 'no value row: nothing to say');
+});
+
 test('models (0.22.0): match, is, kind; read shows them; fix drops gone files; the vocabulary is rewritten as models and rules', () => {
   const models = [
     { match: { decorator: 'Post', within: 'RestController' }, is: 'entry', kind: 'route', check: 'signed in', unless: 'skipAuth:\\s*true', evidence: 'src/routes/orders.js:3' },

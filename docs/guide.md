@@ -506,7 +506,11 @@ runs. If your branch protection requires checks, pass a GitHub App or personal t
   `neutral` looks like one of these and is not (`why` required, `evidence` optional). A name may hold `*`; `evidence`
   is `file:line`. What a framework already says (Django `login_required`, NestJS guards, a 401 answer) is not written
   here. What must hold is a rule, not a model: an entry open on purpose is a rule with `flow.must` `["public"]`. `read`
-  lists the models whose evidence is in the file being changed; `fix` drops those whose file is gone.
+  lists the models whose evidence is in the file being changed; `fix` drops those whose file is gone. Since 0.35.0 a
+  row may also say what a value is: `{ "match": { "attribute": "request.event" }, "is": "value", "of": "Event",
+  "evidence" }`, for a value the code sets in one place and uses in another with nothing on the way that says what it
+  is (a row a middleware puts on the request). `attribute` is written as the code writes it, names and dots only, and
+  `of` is the class's name; `evidence` is a line that sets it.
 - **vocabulary** (readfirst 0.18.0 to 0.21.0, still accepted): the earlier form of models. `readfirst fix` rewrites it
   as `models`, and its `public` entries as rules with `flow.must` `["public"]`; `checksIf`, `notSinks`, `once` and
   `sources` are dropped, since no tool reads them.
