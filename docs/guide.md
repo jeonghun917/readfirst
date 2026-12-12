@@ -491,8 +491,9 @@ runs. If your branch protection requires checks, pass a GitHub App or personal t
   "labels": ["db-write"], "tables"?: ["orders"], "inputs"?: ["amount"] }] }`. `checks` names what decides who may do it on the way, and is empty
   when none was found; `tables`, when known, names the database tables the reached code writes or reads, and
   `inputs` the names that may carry outside input to its calls (`req.body`, `amount`).
-  `read` lists the flows that start in or reach the file being changed under "Outside input reaches this code"; `fix`
-  drops those whose files are gone. Older readfirst versions reject maps that have it.
+  `read` lists the flows that start in or reach the file being changed under "Outside input reaches this code" (a flow
+  with more than six reaches lists only those in the files read and counts the rest by label; `read --json` keeps every
+  one); `fix` drops those whose files are gone. Older readfirst versions reject maps that have it.
 - **rules[].flow** (optional): a rule written as structure, so tools can check it on `flows` with no model:
   `{ "entry"?: "POST /api/orders/*", "reaches"?: "payments-api" | "table:orders" | "<function>", "must": ["check" |
   "check:<name>" | "once" | "no-input" | "public"] }`. `check` asks for some check of who may do it, `check:<name>` for

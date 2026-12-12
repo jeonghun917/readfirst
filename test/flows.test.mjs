@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { fixMap, MAP_FORMAT, mapProblems, migrateMap } from '../src/map.mjs';
-import { readList, toMarkdown } from '../src/readlist.mjs';
+import { LISTED_REACHES, readList, toMarkdown } from '../src/readlist.mjs';
 
 const files = ['src/routes/orders.js', 'src/billing/charge.js', 'src/web/page.js'];
 const flow = () => ({ entry: 'POST /orders/:id/refund', file: 'src/routes/orders.js', line: 12, checks: [], reaches: [{ file: 'src/billing/charge.js', symbol: 'refund', line: 40, labels: ['db-write', 'money'] }] });
@@ -49,6 +49,46 @@ test('read shows the flows through a file, from either end, with their checks or
   assert.match(md, /\*\*POST \/orders\/:id\/refund\*\* \(`src\/routes\/orders\.js:12`\) reaches `refund` \(`src\/billing\/charge\.js:40`: db-write, money\); no check of who may do it found on the way/u);
   assert.match(md, /checked by `requireRole`/u);
   assert.deepEqual(readList({ map: base(), files, imports: [], targets: ['src/web/page.js'] }).flows, []);
+});
+
+// A path can reach hundreds of functions once the map stores them all; its line lists the reaches in the files read
+// and counts the rest by label. The counts come from LISTED_REACHES, so a new limit still puts the path past it.
+test('a path with more reaches than LISTED_REACHES lists those in the files read and counts the rest by label; the read list keeps them all', () => {
+  const far = LISTED_REACHES + 1;
+  const reaches = [
+    { file: 'src/billing/charge.js', symbol: 'refund', line: 40, labels: ['db-write', 'money'] },
+    { file: 'src/billing/charge.js', symbol: 'capture', line: 50, labels: ['network'] },
+    ...Array.from({ length: far }, (_, i) => ({ file: 'src/web/page.js', symbol: `page${i}`, line: i + 1, labels: [i % 2 ? 'network' : 'db-write'] })),
+  ];
+  const map = { ...base(), flows: [{ ...flow(), reaches }] };
+  const md = (targets, options) => toMarkdown(readList({ map, files, imports: [], targets }), options);
+  const writes = Math.ceil(far / 2);
+  const calls = Math.floor(far / 2);
+  const fromCharge = md(['src/billing/charge.js']);
+  const listed = `reaches \`refund\` (\`src/billing/charge.js:40\`: db-write, money), \`capture\` (\`src/billing/charge.js:50\`: network), and ${far} more in other files (db-write ${writes}, network ${calls}); no check`;
+  assert.ok(fromCharge.includes(listed), fromCharge);
+  assert.doesNotMatch(fromCharge, /`page0`/u, 'a reach in another file is counted, not named');
+  assert.match(fromCharge, /- …a path with more than \d+ reaches lists only those in these files and counts the rest by label: `readfirst read --json` and the map's `flows` list every one/u);
+  // From the entry's own file, which holds none of them: every reach counted, with the labels of all.
+  const fromEntry = md(['src/routes/orders.js']);
+  assert.ok(fromEntry.includes(`reaches ${far + 2} functions in other files (db-write ${writes + 1}, network ${calls + 1}, money 1); no check`), fromEntry);
+  // Every file a reach is in, read together: all listed, nothing counted, no note.
+  const both = md(['src/billing/charge.js', 'src/web/page.js']);
+  assert.ok(both.includes(`\`page${far - 1}\` (\`src/web/page.js:${far}\`: ${far % 2 ? 'db-write' : 'network'})`), both);
+  assert.doesNotMatch(both, /more in other files|…a path with more than/u);
+  // The PR comment folds the section, with the same line and the note inside it; diff prints it unfolded.
+  const pr = md(['src/billing/charge.js'], { heading: null, checklist: true, fold: true, verdict: { where: 'pr' } });
+  assert.match(pr, /<details><summary>Outside input reaches this code \(1\)<\/summary>[^]*and \d+ more in other files[^]*- …a path with more than \d+ reaches[^]*<\/details>/u);
+  const diff = md(['src/billing/charge.js'], { verdict: { where: 'diff' } });
+  assert.match(diff, /## Outside input reaches this code\n\n- [^\n]*and \d+ more in other files[^\n]*\n- …a path with more than \d+ reaches/u);
+  assert.equal(readList({ map, files, imports: [], targets: ['src/billing/charge.js'] }).flows[0].reaches.length, far + 2, 'the read list (--json) keeps every reach');
+});
+
+test('a path of LISTED_REACHES reaches or fewer lists them all, also from its entry\'s file, as before', () => {
+  const reaches = Array.from({ length: LISTED_REACHES }, (_, i) => ({ file: 'src/web/page.js', symbol: `page${i}`, line: i + 1, labels: ['db-write'] }));
+  const md = toMarkdown(readList({ map: { ...base(), flows: [{ ...flow(), reaches }] }, files, imports: [], targets: ['src/routes/orders.js'] }));
+  for (const [i] of reaches.entries()) assert.ok(md.includes(`\`page${i}\` (\`src/web/page.js:${i + 1}\`: db-write)`), md);
+  assert.doesNotMatch(md, /in other files|…a path with more than/u);
 });
 
 test('a reach may name the tables it writes or reads; read shows them', () => {
