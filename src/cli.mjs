@@ -33,7 +33,7 @@ import { scan, scanTextReport } from './scan.mjs';
 import { MAP_PATH, draftChecks, draftMap, fixMap, mapProblems, matcher, migrateMap, settleMap, unBom, unshownRisks } from './map.mjs';
 import { agentBrief } from './prompt.mjs';
 import { pendingDue, pendingLine, pendingUpkeep } from './pending.mjs';
-import { bashReads, commandWords, readfirstCommands, readfirstRun, shellWrites, VALUES } from './bash-writes.mjs';
+import { bashReads, below, commandWords, readfirstCommands, readfirstRun, shellWrites, VALUES } from './bash-writes.mjs';
 import { ANSWER_HOW, ANSWER_KINDS, ANSWER_KINDS_LINE, answered, answersIn, givenAnswers, itemTally, lastAnswers, openUnsure, parseAnswer, readfirstAt, wideItems } from './answers.mjs';
 import { pinFiles, pinnedReadfirst, pinProblems } from './pins.mjs';
 import { audit, auditText, parseBlame, parseLog } from './audit.mjs';
@@ -590,8 +590,11 @@ function commandKey(command, cwd) {
 // not-this answers on the diff from it, so a commit made on the branch before the session never counts against an
 // answer. '' when the repository had no commit yet.
 const HEAD_KEY = /^head:([0-9a-f]*):(.+)$/su;
+// The repository is compared as a path, not as text: the start of a worktree a command adds is kept before git can give
+// its top level, and on Windows git gives it with / where physical gives \.
+const sameRoot = (a, b) => a === b || resolve(a) === resolve(b);
 function headOf(seen, root) {
-  for (const k of Object.keys(seen)) { const m = k.match(HEAD_KEY); if (m && m[2] === root) return m[1]; }
+  for (const k of Object.keys(seen)) { const m = k.match(HEAD_KEY); if (m && sameRoot(m[2], root)) return m[1]; }
   return null;
 }
 // With it, what the working tree already held then, so changes made before the session are not counted as its own:
@@ -647,7 +650,7 @@ function baseOf(seen, root) {
     if (!k.startsWith('base:')) continue;
     let v = null;
     try { v = JSON.parse(k.slice('base:'.length)); } catch { v = null; }
-    if (Array.isArray(v) && v[0] === root) return { snapshot: typeof v[1] === 'string' ? v[1] : null, untracked: Array.isArray(v[2]) ? v[2] : null, count: Number(v[3]) || 0, why: typeof v[4] === 'string' ? v[4] : 'git stash create failed' };
+    if (Array.isArray(v) && typeof v[0] === 'string' && sameRoot(v[0], root)) return { snapshot: typeof v[1] === 'string' ? v[1] : null, untracked: Array.isArray(v[2]) ? v[2] : null, count: Number(v[3]) || 0, why: typeof v[4] === 'string' ? v[4] : 'git stash create failed' };
   }
   return null;
 }
@@ -838,6 +841,23 @@ export function runHook(input, { now = Date.now(), stateDir = tmpdir(), gate = f
     const readSafely = (read) => { try { return read(); } catch (e) { misread ??= errorText(e); return null; } };
     const command = String(event.tool_input?.command ?? '');
     let written = tool === 'Bash' ? readSafely(() => readers.shellWrites(event.tool_input?.command, cwd, { vars: env })) : null;
+    // The worktrees the command adds (`git worktree add ../w -b x`), by folder, with the repository each is added to and
+    // the branch it will be on (newWorktree). A file the command writes in one is a file of that repository: judged with
+    // its map and files, and marked for the new checkout's path and branch (`placed`, by path). Until 2026-12-12 it was
+    // a write readfirst cannot place, refused once naming no notes, and a `readfirst read` of one in the same command
+    // was not counted (the folder was in no repository when the hook ran).
+    const made = new Map();
+    for (const w of written?.worktrees ?? []) { const t = newWorktree(w); if (t) made.set(w.at, t); }
+    const placed = new Map();
+    if (made.size) {
+      const left = [];
+      for (const u of written.unknown) {
+        const t = u.file ? made.get(u.checkout) : null;
+        if (t) placed.set(physical(u.file), { ...t, removed: Boolean(u.removed) }); else left.push(u);
+      }
+      const gone = [...placed].filter(([, t]) => t.removed).map(([f]) => f);
+      written = { ...written, files: [...written.files, ...placed.keys()], unknown: left, noEditTool: [...(written.noEditTool ?? []), ...gone] };
+    }
     const targets = [...new Set((/^(?:Edit|Write|MultiEdit|NotebookEdit)$/u.test(tool) && file ? [isAbsolute(file) ? file : resolve(cwd, file)]
       : written ? written.files : []).map(physical))];
     const seen = readSeen(stateDir, event.session_id) ?? {};
@@ -874,8 +894,11 @@ export function runHook(input, { now = Date.now(), stateDir = tmpdir(), gate = f
       for (const r of readSafely(() => readers.bashReads(event.tool_input?.command, cwd, { vars: env })) ?? []) {
         if (!r.seen) continue;
         for (const abs of r.files.map(physical)) {
-          const root = rootOf(abs, known);
-          if (root) reads[`read:${branchOf(root, branches)}:${abs}`] = now;
+          // A file in a worktree the command adds counts for the branch it will be on there: it is in no repository yet,
+          // or in the one around its folder.
+          const t = [...made.values()].find((w) => below(abs, w.at));
+          const root = t ? null : rootOf(abs, known);
+          if (t || root) reads[`read:${t ? t.branch : branchOf(root, branches)}:${abs}`] = now;
         }
       }
     }
@@ -918,8 +941,14 @@ export function runHook(input, { now = Date.now(), stateDir = tmpdir(), gate = f
       if (u.looked) return `could be in a repository below ${u.prefix}${u.roots.length ? ` (${some} and more: readfirst stopped looking at ${u.looked})` : ` (readfirst stopped looking at ${u.looked})`}`;
       return u.roots.length ? `could be in ${some}` : 'could be in any repository: none is known to this session';
     };
-    const unknownLine = !newUnknown ? null : askUnknown ? `readfirst: this command writes where readfirst cannot tell before it runs: ${unplaced.map((u) => `\`${clip(u.word)}\` (${clip(u.part)}: ${u.why}; ${landIn(u)})`).join('; ')}. If one of these is a file in a repository, read its notes first (\`npx readfirst read <file>\`)${gate ? ', then make the same call again' : ''}; the Stop hook checks the files that change.`
-      : `readfirst: this command changes files readfirst cannot name before it runs: ${unplaced.map((u) => `\`${clip(u.part)}\` (${u.why}; ${landIn(u)})`).join('; ')}. Not refused: what it brings from a commit is committed code, not this session's edit, and the Stop hook does not check it (its checks are that commit's); what it leaves changed in the working tree (a stash pop, an install) is checked at the stop, and an edit made on top of either is asked about as usual.`;
+    // A script outside every repository run from a folder outside every repository (couldLandIn's `outside`) has a line
+    // of its own and is not refused: the refusal named no file to read, and made again the command went through anyway.
+    const inside = unplaced.filter((u) => !u.outside);
+    const outside = unplaced.filter((u) => u.outside);
+    const insideLine = !inside.length ? null : askUnknown ? `readfirst: this command writes where readfirst cannot tell before it runs: ${inside.map((u) => `\`${clip(u.word)}\` (${clip(u.part)}: ${u.why}; ${landIn(u)})`).join('; ')}. If one of these is a file in a repository, read its notes first (\`npx readfirst read <file>\`)${gate ? ', then make the same call again' : ''}; the Stop hook checks the files that change.`
+      : `readfirst: this command changes files readfirst cannot name before it runs: ${inside.map((u) => `\`${clip(u.part)}\` (${u.why}; ${landIn(u)})`).join('; ')}. Not refused: what it brings from a commit is committed code, not this session's edit, and the Stop hook does not check it (its checks are that commit's); what it leaves changed in the working tree (a stash pop, an install) is checked at the stop, and an edit made on top of either is asked about as usual.`;
+    const outsideLine = !outside.length ? null : `readfirst: this command runs ${outside.length === 1 ? 'a script' : 'scripts'} outside every repository, from a folder outside every repository, whose text readfirst does not read: ${outside.map((u) => `\`${clip(u.part)}\` (${landIn(u)})`).join('; ')}. Not refused: the Stop hook checks the files that change in the repositories named.`;
+    const unknownLine = !newUnknown ? null : [insideLine, outsideLine].filter(Boolean).join('\n\n');
     if (!targets.length) {
       const root = repoOf(cwd);
       if (root && !seen[`start:${root}`]) seen[`start:${root}`] = now;
@@ -931,10 +960,20 @@ export function runHook(input, { now = Date.now(), stateDir = tmpdir(), gate = f
       if (gate && askUnknown && saved) return JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `readfirst refused this ${callWhat(tool, event.tool_input, targets, here)}${event.tool_use_id ? ` (call ${event.tool_use_id})` : ''}. ${BATCH_LINE}\n\n${unknownLine}` } });
       return JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: unknownLine } });
     }
-    { const roots = new Map(); for (const abs of targets) markHead(seen, rootOf(abs, roots), now); }
+    // A worktree the command adds starts at the commit it checks out, with nothing changed and no file untracked: kept as
+    // markHead keeps a start (git cannot be asked in a folder that is not there yet), so the stop compares not-this
+    // answers there from that commit.
+    {
+      const roots = new Map();
+      for (const abs of targets) {
+        const t = placed.get(abs);
+        if (!t) markHead(seen, rootOf(abs, roots), now);
+        else if (headOf(seen, t.at) === null) { seen[`head:${t.commit}:${t.at}`] = now; seen[`base:${JSON.stringify([t.at, t.commit, [], 0, null])}`] = now; }
+      }
+    }
     const deadline = Date.now() + budget;
     const edited = new Map(targets.flatMap((abs) => { const e = editTexts(tool, event.tool_input, abs); return e ? [[abs, e]] : []; }));
-    const { notes, late, items } = notesFor(targets, seen, now, { deadline, stateDir, edited, gate, here });
+    const { notes, late, items } = notesFor(targets, seen, now, { deadline, stateDir, edited, gate, here, placed });
     // The gate asks each item the change touches, or that readfirst cannot judge against it, until it has an answer that
     // holds (answered: the item touched by no other names than when it was answered). Until the answers, the same call
     // made again was let through whether the notes had been read or not. An item not touched is one line, not asked.
@@ -1045,6 +1084,32 @@ function branchOf(root, known = new Map()) {
   return known.get(root);
 }
 
+// The checkout a `git worktree add` will make (shellWrites' worktrees), worked out as git does, before it runs: the
+// repository it is added to (`from`, as git gives its top level), its folder (`at`, as physical gives it), the branch it
+// will be on (as branchOf will say it there: the commit when detached) and the commit it starts at. -b/-B: that new
+// branch, at the commit given or HEAD; --detach: the commit given, or HEAD; no commit given: the branch named as its
+// folder, made from HEAD when there is none; a local branch: that branch; another commit: that commit, detached; a name
+// no commit has but one remote's branch has: a new branch of that name there (git's guess). null when git cannot tell (no
+// repository there, a name that resolves to nothing) or the folder is there and not empty, where git adds none.
+function newWorktree(w) {
+  const from = repoOf(w.from);
+  if (!from) return null;
+  const at = physical(w.at);
+  try { if (readdirSync(at).length) return null; } catch { /* not there yet */ }
+  const commitOf = (ref) => { try { return git(from, 'rev-parse', '--verify', '--quiet', `${ref}^{commit}`).trim() || null; } catch { return null; } };
+  const local = (name) => { try { git(from, 'show-ref', '--verify', '--quiet', `refs/heads/${name}`); return true; } catch { return false; } };
+  const made = (branch, ref) => { const commit = commitOf(ref); return commit ? { at, from, branch: branch ?? commit, commit } : null; };
+  if (w.branch) return made(w.branch, w.commit ?? 'HEAD');
+  if (w.detach) return made(null, w.commit ?? 'HEAD');
+  const name = w.commit ?? basename(at);
+  if (local(name)) return made(name, `refs/heads/${name}`);
+  if (w.commit == null) return made(name, 'HEAD');
+  if (commitOf(w.commit)) return made(null, w.commit);
+  let remotes = [];
+  try { remotes = git(from, 'for-each-ref', '--format=%(refname)', 'refs/remotes/').split('\n').filter((r) => r.split('/').slice(3).join('/') === w.commit); } catch { remotes = []; }
+  return remotes.length === 1 ? made(w.commit, remotes[0]) : null;
+}
+
 // The repository of a path: that of its nearest existing folder (a new file's folder may not exist yet). `known` keeps
 // the answers of one call, so a command writing many files in one folder asks git once.
 function rootOf(abs, known = new Map()) {
@@ -1074,8 +1139,12 @@ function rootOf(abs, known = new Map()) {
 // stash pop) is checked at the stop, and an edit on top is asked about as any edit. Their line is shown, without
 // refusing (review of readfirst#225: `git checkout -q main` and `git pull` were each refused once, naming no file). Not
 // asked either: a cherry-pick or `stash branch`, which brings in changes no PR reviewed.
+// Nor a script file outside every repository run from a folder outside every repository (`outside`, couldLandIn:
+// `cd ~/tools && bash fetch.sh > fetch.log`): the refusal could name no file to read either, and made again the command
+// went through anyway (2026-12-12). The repositories it could land in still get the start mark, so the Stop hook checks
+// what it changes there. One run from a repository, or kept in one, is still refused.
 function refuses(unplaced) {
-  return unplaced.some((u) => !u.moves);
+  return unplaced.some((u) => !u.moves && !u.outside);
 }
 // Returns [{ ...unknown, roots }], roots empty when no repository is known at all (it could be any).
 function couldLandIn(unknown, seen, cwd, made = [], until = Infinity) {
@@ -1093,7 +1162,11 @@ function couldLandIn(unknown, seen, cwd, made = [], until = Infinity) {
   }
   const out = [];
   for (const u of unknown) {
-    if (!u.prefix) { out.push({ ...u, roots: [...roots] }); continue; }
+    // A script file in no repository, run from a folder in no repository (shellWrites' `script` and `runsIn`), both there
+    // as paths this process can read (a folder it cannot read is not known to be outside): `outside`, which refuses()
+    // lets through.
+    const outside = Boolean(u.script && u.runsIn && existsSync(u.script) && existsSync(u.runsIn) && !rootOf(u.script, known) && !repoOf(u.runsIn));
+    if (!u.prefix) { out.push({ ...u, roots: [...roots], ...(outside ? { outside } : {}) }); continue; }
     const dir = u.prefix.endsWith('/') ? u.prefix : `${u.prefix}/`;
     const own = rootOf(join(dir, 'x'), known);
     if (own) { out.push({ ...u, roots: [own] }); continue; }
@@ -1181,20 +1254,26 @@ function hookContext(root, stateDir) {
 // gate: the files already shown are judged too (their notes are not shown again) and `items` gives each rule and risk
 // of every file with the repository it is in and whether its notes were shown in this call (noteItems): the gate asks
 // what a change touches every time, not once per file.
-function notesFor(targets, seen, now, { deadline = Infinity, stateDir, edited = new Map(), gate = false, here = undefined } = {}) {
+// placed: absolute path -> the worktree a Bash command adds that the file is in (newWorktree): its notes are those of
+// the repository the worktree is added to, and its marks are kept for its path there and the branch it will be on.
+function notesFor(targets, seen, now, { deadline = Infinity, stateDir, edited = new Map(), gate = false, here = undefined, placed = new Map() } = {}) {
   const known = new Map();
   const branches = new Map();
-  const byRoot = new Map();
-  const again = new Map();
+  // By checkout: the repository whose map and files give the notes (for a worktree the command adds, the repository it
+  // is added to), the branch the marks are kept for, and the files whose notes are shown now and those shown before.
+  const byAt = new Map();
+  const groupOf = (at, root, branch) => { if (!byAt.has(at)) byAt.set(at, { root, branch, shownNow: [], again: [] }); return byAt.get(at); };
   for (const abs of targets) {
-    const root = rootOf(abs, known);
+    const t = placed.get(abs);
+    const root = t ? t.from : rootOf(abs, known);
     if (!root) continue;
-    const path = relative(root, abs).replace(/\\/gu, '/');
+    const at = t ? t.at : root;
+    const path = relative(at, abs).replace(/\\/gu, '/');
     if (path.startsWith('..') || path === MAP_PATH || path.startsWith('.git/')) continue;
-    const key = join(root, path);
+    const key = join(at, path);
     // Notes shown or read on another branch do not count: the map and the file there may say something else
     // (2026-11-13: a mark left from the previous branch let an edit through on the next one without its notes).
-    const branch = branchOf(root, branches);
+    const branch = t ? t.branch : branchOf(root, branches);
     const fresh = (k) => seen[k] && now - seen[k] < 6 * 3600_000;
     // A file read with `readfirst read` and not shown by the hook is still a file this call edits: `touched:` has the
     // Stop hook check it (without it, the read let the edit through and the stop never checked the file).
@@ -1203,20 +1282,19 @@ function notesFor(targets, seen, now, { deadline = Infinity, stateDir, edited = 
     if (legacy || fresh(`shown:${branch}:${key}`) || fresh(`read:${branch}:${key}`)) {
       if (!seen[key]) seen[`touched:${key}`] ??= now;
       if (!gate) continue;
-      if (!again.has(root)) again.set(root, []);
-      if (!again.get(root).includes(path)) again.get(root).push(path);
-      if (!byRoot.has(root)) byRoot.set(root, []);
+      const g = groupOf(at, root, branch);
+      if (!g.again.includes(path)) g.again.push(path);
       continue;
     }
-    if (!byRoot.has(root)) byRoot.set(root, []);
-    if (!byRoot.get(root).includes(path)) byRoot.get(root).push(path);
+    const g = groupOf(at, root, branch);
+    if (!g.shownNow.includes(path)) g.shownNow.push(path);
   }
   const notes = [];
   const late = [];
   const items = [];
-  for (const [root, shownNow] of byRoot) {
-    const paths = [...shownNow, ...(again.get(root) ?? []).filter((p) => !shownNow.includes(p))];
-    const later = (rest) => { for (const p of rest) { seen[`touched:${join(root, p)}`] = now; late.push(p); } };
+  for (const [at, { root, branch, shownNow, again }] of byAt) {
+    const paths = [...shownNow, ...again.filter((p) => !shownNow.includes(p))];
+    const later = (rest) => { for (const p of rest) { seen[`touched:${join(at, p)}`] = now; late.push(p); } };
     if (Date.now() > deadline) { later(paths); continue; }
     const ctx = hookContext(root, stateDir);
     const all = [...new Set([...ctx.files, ...paths])].sort();
@@ -1237,10 +1315,10 @@ function notesFor(targets, seen, now, { deadline = Infinity, stateDir, edited = 
     // will be. A judge that fails leaves the notes, each item saying judging failed (noteStates): the hook must not
     // drop the notes.
     // An edit too large to place in the time left (textChange's budget) is not judged by guessing: its items say so.
-    const changes = new Map(done.flatMap((p) => { const e = edited.get(join(root, p)); return e ? [[p, textChange(e.before, e.after, { deadline })]] : []; }));
+    const changes = new Map(done.flatMap((p) => { const e = edited.get(join(at, p)); return e ? [[p, textChange(e.before, e.after, { deadline })]] : []; }));
     const unplaced = [...changes].filter(([, c]) => c.unplaced).map(([p]) => p);
     for (const p of unplaced) changes.delete(p);
-    const after = (p) => { const e = edited.get(join(root, p)); return e ? e.after : readText(root)(p); };
+    const after = (p) => { const e = edited.get(join(at, p)); return e ? e.after : readText(root)(p); };
     noteStates(list, () => { if (changes.size) judge(list, { changes, read: after, files: all, imports: map ? ctx.edges() : [] }); }, unplaced);
     const shown = done.some((p) => shownNow.includes(p));
     if (gate) items.push(...noteItems(list).map((i) => ({ ...i, root, shown })));
@@ -1250,9 +1328,12 @@ function notesFor(targets, seen, now, { deadline = Infinity, stateDir, edited = 
     // map with nothing to say (the gate then asks nothing and lets the call through with these notes).
     if (ctx.broken.length && !map) lines.unshift(`${MAP_PATH} could not be read, so these notes hold none of its rules and risks${gate ? ' and the gate asks none of them' : ''}: fix the map to see them.`);
     if (ctx.broken.length) lines.unshift(brokenMapLine(ctx.broken));
-    for (const p of done) { seen[join(root, p)] = now; seen[`shown:${branchOf(root, branches)}:${join(root, p)}`] = now; }
+    for (const p of done) { seen[join(at, p)] = now; seen[`shown:${branch}:${join(at, p)}`] = now; }
     if (!lines.length) continue;
-    notes.push(`readfirst notes for ${done.join(', ')}${here !== undefined && root !== here ? ` in ${root}` : ''}${map ? ` (from ${MAP_PATH})` : ''}:\n- ${lines.join('\n- ')}`);
+    // A worktree the command adds is named with the repository whose notes these are: it is not there yet.
+    const where = at !== root ? ` in ${at}, a worktree this command adds to ${root}` : here !== undefined && root !== here ? ` in ${root}` : '';
+    const from = at !== root ? ` (from ${MAP_PATH} in ${root}: the worktree is not there yet)` : ` (from ${MAP_PATH})`;
+    notes.push(`readfirst notes for ${done.join(', ')}${where}${map ? from : ''}:\n- ${lines.join('\n- ')}`);
   }
   return { notes, late, items };
 }
