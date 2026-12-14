@@ -9,7 +9,7 @@
 // A here-document fed to cat or tee is data; only where it goes counts. `cd dir &&` moves where relative paths start.
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { lex } from './code.mjs';
 import { scopes } from './scopes.mjs';
 
@@ -1992,13 +1992,26 @@ export function bashWrites(command, cwd = process.cwd()) {
   return shellWrites(command, cwd).files;
 }
 
+// Whether a path is below a folder, told by path.relative: on Windows a path the command wrote with / and a folder
+// resolve() gave with \ are the same names, where comparing the texts found no file below any folder (a write into a
+// checkout the command makes went through with no word there, 2026-12-12).
+export function below(path, dir) {
+  const r = relative(dir, path);
+  return r !== '' && !isAbsolute(r) && r.split(/[\\/]/u)[0] !== '..';
+}
+
 // The files a command writes, the writes it makes where readfirst cannot tell before it runs, and the checkouts it
-// makes: { files, unknown, repos }. unknown: [{ part, word, why, prefix, fresh?, direct? }]: what is not known, the word
-// it is in, why, and the folder it is known to be under. A command starts with the variables `vars` gives (the hook:
-// its environment); a here-document or a `bash -c` string is read with those of the shell around it that it sees.
+// makes: { files, unknown, repos, noEditTool, worktrees }. unknown: [{ part, word, why, prefix, fresh?, direct? }]: what
+// is not known, the word it is in, why, and the folder it is known to be under; a file in a checkout the command makes
+// also has `checkout` and `file` (and `removed` when it is only taken away), a script file it runs whose text is not
+// read `script` and `runsIn` (the folder it runs in), when both are known. worktrees: [{ at, from, branch, commit,
+// detach }], each `git worktree add` whose folder and words are known in full: where the checkout goes, the folder git
+// runs in, and what -b/-B, the commit and --detach said (the hook works out the branch: newWorktree in src/cli.mjs).
+// A command starts with the variables `vars` gives (the hook: its environment); a here-document or a `bash -c` string is
+// read with those of the shell around it that it sees.
 export function shellWrites(command, cwd = process.cwd(), options = {}) {
   try {
-    if (!liftBegin(command)) return { files: [], unknown: [{ part: 'the command', word: '', why: NO_MARK, prefix: '' }], repos: [], noEditTool: [] };
+    if (!liftBegin(command)) return { files: [], unknown: [{ part: 'the command', word: '', why: NO_MARK, prefix: '' }], repos: [], noEditTool: [], worktrees: [] };
     return writesOf(command, cwd, options);
   } finally { liftDone(); }
 }
@@ -2048,9 +2061,10 @@ function writesOf(command, cwd, { vars = new Map(), why = null } = {}) {
   // The same part under another folder is another write (`find d e -exec cp {} {}.m \;`: `{}` under d and under e).
   const missing = (u) => { const key = `${u.part}\0${u.word}\0${u.prefix ?? ''}`; if (!listed.has(key)) { listed.add(key); unknown.push(u); } };
   // repos: the checkouts the command makes (git worktree add, clone, init), as a folder or the known start of one;
-  // madeAt: those whose folder is known in full.
+  // madeAt: those whose folder is known in full; worktrees: the `git worktree add` ones whose words are known in full.
   const repos = new Set();
   const madeAt = new Set();
+  const worktrees = [];
   // The texts a word (as dq gives it) takes when everything not known in it is a variable of a loop over a literal list
   // (`for r in a b; do echo > w-$r/f`: w-a/f and w-b/f), one per turn; null otherwise, or past 64 texts (then the
   // write stays not known, never cut to some of them).
@@ -2127,6 +2141,7 @@ function writesOf(command, cwd, { vars = new Map(), why = null } = {}) {
     takeIn(r);
     r.unknown.forEach(missing);
     r.repos.forEach((x) => repos.add(x));
+    worktrees.push(...(r.worktrees ?? []));
   };
   // A string run as commands, by eval (this shell, all its variables) or `bash -c` (a new shell). One holding a part
   // known only when the command runs (`eval "$(cat <<E ...)"`, `bash -c "$X"`) is not read: what it writes is given as
@@ -2146,16 +2161,24 @@ function writesOf(command, cwd, { vars = new Map(), why = null } = {}) {
   // fails) and is quiet; a bare name a shell or source is given may be found in PATH (`path`), one read from stdin may
   // not. Run as the command, only a script (runsAsScript) is: a program such as /usr/bin/git is read by its name, as
   // any program is (`script`).
+  // The file and the folder it runs in go with it when both are known (`ranFrom`; a bare name a shell is given is the
+  // file in that folder when one is there, where bash looks before PATH), so the hook can tell a script outside every
+  // repository, run outside them all, from one that may write into one (couldLandIn in src/cli.mjs).
   const runFile = (w, by, { part = null, path = true, script = false } = {}) => {
     if (!w) return;
     const p = w === '~' || w.startsWith('~/') ? join(homedir(), w.slice(1)) : w;
-    if (!p.includes(HOLE) && (p.includes('/') || !path) && (isAbsolute(p) || state.base != null)) {
+    let file = null;
+    if (!p.includes(HOLE) && (isAbsolute(p) || state.base != null)) {
       const at = isAbsolute(p) ? p : resolve(state.base, p);
-      if (!existsSync(at) || (script && !runsAsScript(at))) return;
+      if (p.includes('/') || !path) {
+        if (!existsSync(at) || (script && !runsAsScript(at))) return;
+        file = at;
+      } else if (existsSync(at)) file = at;
     }
     const shown = w.replaceAll(HOLE, '');
-    missing({ part: part ?? `${by} ${shown}`, word: shown, why: `${by} runs it, and readfirst does not read the file's text`, prefix: '' });
+    missing({ part: part ?? `${by} ${shown}`, word: shown, why: `${by} runs it, and readfirst does not read the file's text`, prefix: '', ...ranFrom(file) });
   };
+  const ranFrom = (file) => (file && state.base != null ? { script: file, runsIn: state.base } : {});
   // Code from -c / -e, a here-document or a script file (part: what ran it; why: what to say when a write is not
   // known): the targets of its write calls (codeTargets). A write whose target is not read is not known, whatever else
   // is named. Until 2026-11-15 code from -c, -e or a here-document fell back to the paths it names that exist, and was
@@ -2167,8 +2190,9 @@ function writesOf(command, cwd, { vars = new Map(), why = null } = {}) {
   // code, with Python's rules for python, ruby and perl and JavaScript's for the rest). A test file holds commands as
   // data, and `node -e` code quoting `open('e' + 'x', 'w')` named a file it held the path of (2026-11-14).
   // The code inside a template's `${ }` or an f-string's `{ }` is code too (lex marks it 'p'): a write there was
-  // missed in silence (review of #222). `read` (a script file read before in this command) keeps its marks.
-  const codeWrites = (code, runner, args, part, why, { read = null, expands = false } = {}) => {
+  // missed in silence (review of #222). `read` (a script file read before in this command) keeps its marks; `from` (a
+  // script file's: ranFrom) goes with a write it cannot place.
+  const codeWrites = (code, runner, args, part, why, { read = null, expands = false, from = {} } = {}) => {
     const marks = read?.marks ?? lex(code.split('\n'), /^(?:python|ruby|perl)/u.test(runner) ? 'py' : 'js').map((r) => r.mark).join('\n');
     if (read) read.marks = marks;
     const inCode = (i) => marks[i] === 'c' || marks[i] === 'p';
@@ -2214,7 +2238,7 @@ function writesOf(command, cwd, { vars = new Map(), why = null } = {}) {
       if (read) (read.given ??= new Map()).set(key, result);
     }
     result.names.forEach(add);
-    if (result.open) missing({ part, word: part, why, prefix: '' });
+    if (result.open) missing({ part, word: part, why, prefix: '', ...from });
   };
   // A script file python, node, ruby, perl, deno or bun runs (w: its path as dq gives it; rest: its arguments): its
   // text is read as code from -c or -e is (codeTargets: the targets of its write calls, the script's own arguments
@@ -2237,20 +2261,21 @@ function writesOf(command, cwd, { vars = new Map(), why = null } = {}) {
       if (existsSync(at)) missing({ part, word: shown, why: `${cmd} runs what is in that folder, and readfirst does not read it`, prefix: '' });
       return;
     }
-    if (size > SCRIPT_BYTES) { missing({ part, word: shown, why: `${cmd} runs that file, over ${SCRIPT_BYTES} bytes, and readfirst does not read one that large`, prefix: '' }); return; }
+    const from = ranFrom(at);
+    if (size > SCRIPT_BYTES) { missing({ part, word: shown, why: `${cmd} runs that file, over ${SCRIPT_BYTES} bytes, and readfirst does not read one that large`, prefix: '', ...from }); return; }
     // Each file is read and lexed once per command, and the files one command reads come to SCRIPTS_BUDGET bytes at
     // most: one command running a 750 KB script 60 times read it 60 times, 7.9 s of the hook's 15 (review of #222).
     const lang = /^(?:python|ruby|perl)/u.test(cmd) ? 'py' : 'js';
     let read = scriptsRead.get(`${lang}\0${at}`);
     if (!read) {
-      if (scriptBytes + size > SCRIPTS_BUDGET) { missing({ part, word: shown, why: `${cmd} runs that file, and the files this command runs come to over ${SCRIPTS_BUDGET} bytes, more than readfirst reads for one command`, prefix: '' }); return; }
+      if (scriptBytes + size > SCRIPTS_BUDGET) { missing({ part, word: shown, why: `${cmd} runs that file, and the files this command runs come to over ${SCRIPTS_BUDGET} bytes, more than readfirst reads for one command`, prefix: '', ...from }); return; }
       let code;
-      try { code = readFileSync(at, 'utf8'); } catch { missing({ part, word: shown, why: `${cmd} runs that file, and readfirst could not read it`, prefix: '' }); return; }
+      try { code = readFileSync(at, 'utf8'); } catch { missing({ part, word: shown, why: `${cmd} runs that file, and readfirst could not read it`, prefix: '', ...from }); return; }
       scriptBytes += size;
       read = { code, marks: null };
       scriptsRead.set(`${lang}\0${at}`, read);
     }
-    codeWrites(read.code, cmd, rest.filter((a) => !a.startsWith('-')), part, `${cmd} runs that file, and it writes files whose names are known only when it runs`, { read });
+    codeWrites(read.code, cmd, rest.filter((a) => !a.startsWith('-')), part, `${cmd} runs that file, and it writes files whose names are known only when it runs`, { read, from });
   };
   const scriptsRead = new Map();
   let scriptBytes = 0;
@@ -2678,6 +2703,27 @@ function writesOf(command, cwd, { vars = new Map(), why = null } = {}) {
         repos.add(at ?? (m.includes(HOLE) ? knownPrefix(m.slice(0, m.indexOf(HOLE))) : ''));
         if (at) madeAt.add(at);
       }
+      // A worktree it adds is a checkout of the repository git runs in (`from`), on what its words say: -b/-B a new
+      // branch, --detach (-d) the commit, else the commit or branch given, or with none the branch named as its folder
+      // (the hook works out which: newWorktree in src/cli.mjs). Kept only when its folder, the folder git runs in and
+      // those words are known in full: with a part not known, a write into it stays one readfirst cannot place.
+      if (sub === 'worktree' && rest[0] === 'add' && made) {
+        const words = args.slice(i + 1);
+        const said = { branch: null, detach: false, places: [] };
+        for (let k = words.indexOf('add') + 1; k < words.length; k++) {
+          const w = words[k];
+          if (w === '--') { said.places.push(...words.slice(k + 1)); break; }
+          if (w === '-b' || w === '-B') said.branch = words[++k] ?? null;
+          else if (/^-[bB]./u.test(w)) said.branch = w.slice(2);
+          else if (w === '-d' || w === '--detach') said.detach = true;
+          else if (w === '--reason') k++;
+          else if (!w.startsWith('-')) said.places.push(w);
+        }
+        const [place, commit = null] = said.places;
+        const lastAbsolute = cs.findLastIndex((c) => isAbsolute(c));
+        const from = cs.some((c) => c.includes(HOLE)) ? null : state.base != null ? resolve(state.base, ...cs) : lastAbsolute >= 0 ? resolve(...cs.slice(lastAbsolute)) : null;
+        if (place === made && from != null && ![place, commit, said.branch].some((v) => v?.includes(HOLE))) worktrees.push({ at: resolve(from, place), from, branch: said.branch, commit, detach: said.detach });
+      }
     }
     // `bash -c '...'`, `sh -lc "..."`: the string is commands, read the same way, by a new shell that sees only the
     // exported variables (what "..." held was expanded before it started).
@@ -2771,17 +2817,19 @@ function writesOf(command, cwd, { vars = new Map(), why = null } = {}) {
   });
   repos.delete('');
   // A file in a checkout the command itself makes is not there when the hook runs, so its notes cannot be read yet: it
-  // is listed as not known, in that checkout (`git worktree add $S/w-a main && cp t.js $S/w-a/test/`). Only a checkout
-  // whose folder is known: `$S/w-$rev` is somewhere below $S, and a file elsewhere there is not in it.
+  // is listed as not known, in that checkout (`git worktree add $S/w-a main && cp t.js $S/w-a/test/`), with the checkout
+  // and the file, so the hook can place it when the checkout is a worktree of a repository it knows (newWorktree in
+  // src/cli.mjs). Only a checkout whose folder is known: `$S/w-$rev` is somewhere below $S, and a file elsewhere there
+  // is not in it. `below` compares by path.relative: compared as text, no file was below a checkout on Windows.
   for (const f of found) {
-    const r = [...madeAt].find((x) => f.startsWith(`${x.replace(/\/$/u, '')}/`));
-    if (r) { found.delete(f); missing({ part: r, word: f, why: 'it is in a checkout this command makes, not there yet', prefix: `${r.replace(/\/$/u, '')}/` }); }
+    const r = [...madeAt].find((x) => below(f, x));
+    if (r) { found.delete(f); missing({ part: r, word: f, why: 'it is in a checkout this command makes, not there yet', prefix: `${r.replace(/\/$/u, '')}/`, checkout: r, file: f, ...(gone.has(f) && !wrote.has(f) ? { removed: true } : {}) }); }
   }
   // What the command said where each $( ) stands, put back for whoever reads the unknown parts (the hook names them),
   // and each here-document's opener where its mark stands: since #211 the mark itself was shown (`$(cat  0 )` with a
   // private-use character, where the command said `$(cat <<E ...)`).
   const opener = (t) => (mark && t.includes(mark) ? t.replace(markWord, (m) => { const d = docs[Number(m.slice(mark.length))]; return d ? `<<${d.quote ? `'${d.tag}'` : d.tag}` : m; }) : t);
-  return { files: [...found], unknown: unknown.map((u) => ({ ...u, part: opener(unlift(u.part)), word: opener(unlift(u.word)) })), repos: [...repos], noEditTool: [...found].filter((f) => gone.has(f) && !wrote.has(f)) };
+  return { files: [...found], unknown: unknown.map((u) => ({ ...u, part: opener(unlift(u.part)), word: opener(unlift(u.word)) })), repos: [...repos], noEditTool: [...found].filter((f) => gone.has(f) && !wrote.has(f)), worktrees };
 }
 
 // The files each `readfirst read` in a shell command asks for, and whether its whole output reaches whoever ran the
