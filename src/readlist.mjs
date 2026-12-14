@@ -201,7 +201,7 @@ export function toMarkdown(list, { checklist = false, heading, broke = true, fol
   folded('Not triggered by this change', [...list.rules.filter(off), ...list.risks.filter(off)], w.off);
   if (broke) lines.push(...brokeSection(list.targets));
   folded('Hot spots in this code', list.hotspots ?? [], w.hotspot);
-  section('Outside input reaches this code', list.flows ?? [], w.flow);
+  section('Outside input reaches this code', list.flows ?? [], w.flow, flowsMore(list));
   section('This repository\'s words', list.vocabulary ?? [], w.vocab);
   section('Change these too', list.together ?? [], w.together);
   section('Other repositories depend on this', list.dependents ?? [], w.dependent);
@@ -211,11 +211,11 @@ export function toMarkdown(list, { checklist = false, heading, broke = true, fol
 }
 
 // section: a plain "## title" section; folded: the same rows under <details> with their count (fold only; otherwise a
-// plain section). Both push to `lines` and skip an empty list.
+// plain section). Both push to `lines` and skip an empty list; `more`: lines after the rows (what a cut left out).
 function writer(lines, fold) {
-  const section = (title, rows, render) => {
+  const section = (title, rows, render, more = []) => {
     if (!rows.length) return;
-    lines.push(`## ${title}`, '', ...rows.map(render), '');
+    lines.push(`## ${title}`, '', ...rows.map(render), ...more, '');
   };
   const folded = (title, rows, render, more = []) => {
     if (!rows.length) return;
@@ -224,6 +224,28 @@ function writer(lines, fold) {
   };
   return { section, folded };
 }
+
+// A path's line lists every reach when it has at most LISTED_REACHES (six), so a path that short reads as it always
+// did. A longer one lists only its reaches in the files read and counts the rest by label: one path can reach hundreds
+// of functions (217 on one order route of a project measured in 2026-12), and the line is there for the file being
+// changed. The read list (`read --json`) and the map's flows keep every reach; only the line is short.
+export const LISTED_REACHES = 6;
+export function reachesShown(f) {
+  if (f.reaches.length <= LISTED_REACHES) return { listed: f.reaches, counted: [] };
+  const read = new Set(f.for ?? []);
+  // cut: the reaches outside the files read are counted by label on the line, and flowsMore says where all are listed
+  return { listed: f.reaches.filter((r) => read.has(r.file)), counted: f.reaches.filter((r) => !read.has(r.file)) };
+}
+// How many of the reaches carry each label, the most first: "db-write 3, network 2".
+function byLabel(reaches) {
+  const n = new Map();
+  for (const r of reaches) for (const l of new Set(r.labels)) n.set(l, (n.get(l) ?? 0) + 1);
+  return [...n].sort((a, b) => b[1] - a[1]).map(([l, k]) => `${l} ${k}`).join(', ');
+}
+// The flows section's last line when a path's line counted reaches instead of listing them: where every one is.
+const flowsMore = (list) => ((list.flows ?? []).some((f) => reachesShown(f).counted.length)
+  ? [`- …a path with more than ${LISTED_REACHES} reaches lists only those in these files and counts the rest by label: \`readfirst read --json\` and the map's \`flows\` list every one`]
+  : []);
 
 // One line per row of each kind, the same in every layout of the read list.
 function renderers(list, checklist) {
@@ -246,7 +268,12 @@ function renderers(list, checklist) {
     off: (r) => `- not triggered (${r.trigger.why}): ${r.id && r.rule !== undefined ? `**${r.id}**: ${r.rule}` : r.text}${forWhom(r, r.group ? `group ${r.group}` : null)}`,
     deprecated: (d) => `- group **${d.group}** is being replaced${d.use ? `: use \`${d.use}\` instead` : ''} — ${d.why}${forWhom(d)}`,
     hotspot: (h) => `- \`${h.symbol}\` (\`${h.file}:${h.line}\`): ${h.labels.join(', ')}${h.rules.length ? `, under ${h.rules.map((r) => `**${r}**`).join(', ')}` : ''}${h.note ? `: ${h.note}` : ''}`,
-    flow: (f) => `- **${f.entry}** (\`${f.file}:${f.line}\`) reaches ${f.reaches.map((r) => `\`${r.symbol}\` (\`${r.file}:${r.line}\`: ${r.labels.join(', ')}${r.tables?.length ? ` on ${r.tables.map((t) => `\`${t}\``).join(', ')}` : ''}${r.inputs?.length ? `, with input ${r.inputs.map((t) => `\`${t.replace(/`/gu, "'")}\``).join(', ')}` : ''})`).join(', ')}; ${f.checks.length ? `checked by ${f.checks.map((c) => `\`${c}\``).join(', ')}` : 'no check of who may do it found on the way'}${forWhom(f)}`,
+    flow: (f) => {
+      const { listed, counted } = reachesShown(f);
+      const named = listed.map((r) => `\`${r.symbol}\` (\`${r.file}:${r.line}\`: ${r.labels.join(', ')}${r.tables?.length ? ` on ${r.tables.map((t) => `\`${t}\``).join(', ')}` : ''}${r.inputs?.length ? `, with input ${r.inputs.map((t) => `\`${t.replace(/`/gu, "'")}\``).join(', ')}` : ''})`);
+      if (counted.length) named.push(`${listed.length ? `and ${counted.length} more` : `${counted.length} function${counted.length === 1 ? '' : 's'}`} in other files (${byLabel(counted)})`);
+      return `- **${f.entry}** (\`${f.file}:${f.line}\`) reaches ${named.join(', ')}; ${f.checks.length ? `checked by ${f.checks.map((c) => `\`${c}\``).join(', ')}` : 'no check of who may do it found on the way'}${forWhom(f)}`;
+    },
     vocab: (v) => `- \`${v.name}\` (\`${v.evidence}\`) ${said[v.kind] ?? v.kind}${v.kind === 'value' && v.of ? ` \`${String(v.of).replace(/`/gu, "'")}\`` : ''}${v.when ? ` \`${v.when.replace(/`/gu, "'")}\`` : ''}${v.within ? ` inside \`@${v.within}\`` : ''}${v.check ? `, checked by \`${v.check.replace(/`/gu, "'")}\`${v.unless ? ` unless \`${v.unless.replace(/`/gu, "'")}\`` : ''}` : ''}${v.label ? ` (${v.label})` : ''}${v.why ? `: ${v.why}` : ''}${forWhom(v)}`,
     together: (t) => `- ${t.also.map((a) => `\`${a}\``).join(' or ')}${t.changed ? ' (changed)' : ''} — ${t.why}${forWhom(t)}`,
     dependent: (d) => `- **${d.repo}**${d.paths.length ? ` (${d.paths.map((x) => `\`${x}\``).join(', ')})` : ''} — ${d.why}${forWhom(d)}`,
@@ -298,7 +325,7 @@ function verdictMarkdown(list, lines, { checklist, broke, fold, lang = 'en', whe
     else lines.push(...b);
   }
   folded('Hot spots in this code', list.hotspots ?? [], w.hotspot);
-  folded('Outside input reaches this code', list.flows ?? [], w.flow);
+  folded('Outside input reaches this code', list.flows ?? [], w.flow, flowsMore(list));
   folded('This repository\'s words', list.vocabulary ?? [], w.vocab);
   tail(list, lines, { folded, section, w, broke });
   return lines.join('\n');
