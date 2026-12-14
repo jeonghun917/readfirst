@@ -568,7 +568,7 @@ test('hook --stop: before Claude Code finishes, the checks for files it edited r
   const blocked = JSON.parse(stop());
   assert.equal(blocked.decision, 'block');
   assert.match(blocked.reason, /1 of 1 check\(s\).*failed/u);
-  assert.match(blocked.reason, /test -f ok\.flag \(fail, exit 1\) covers the flag/u);
+  assert.match(blocked.reason, /test -f ok\.flag \(fail, exit 1; id red\d{5}\) covers the flag/u, 'each failure has its id, for the owner to allow (test/allow-red.test.mjs)');
   assert.equal(stop({ stop_hook_active: true }), null, 'the second stop of the turn lets go');
   writeFileSync(join(root, 'ok.flag'), '');
   // ok.flag was written after the session's first mark by no tool readfirst reads: it is checked too, and named.

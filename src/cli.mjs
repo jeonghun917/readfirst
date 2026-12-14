@@ -383,9 +383,23 @@ export function verifyChecks(root, checks, { dryRun = false, timeout = 900, prog
     const shown = lines.length > OUTPUT_LINES ? [...tests, `(${failing.length ? `${from - failing.length} of the ${from}` : from} earlier lines not shown; run \`${c.run}\` to see them all)`, ...lines.slice(from)] : lines;
     const tail = status === 'pass' ? undefined : shown.join('\n');
     const hint = status === 'fail' ? dependencyHint(root, all) : null;
-    out.push({ ...row, status, code: r.status, seconds, ...(tail !== undefined ? { output: tail } : {}), ...(hint ? { hint } : {}) });
+    out.push({ ...row, status, code: r.status, seconds, ...(tail !== undefined ? { output: tail, tests: failingTests(all) } : {}), ...(hint ? { hint } : {}) });
   }
   return out;
+}
+// The failing tests a check's whole output names, sorted, for the failure's id (redId): TAP's `not ok` (not a todo or a
+// skip), node's spec reporter, jest and vitest (✖ ✕ ×), pytest (FAILED a::b) and go (--- FAIL: Name), each without its
+// time. None when the output names none (a build that fails, another runner): the id is then the command's exit alone.
+const FAILING_TEST = [/^\s*not ok \d+\s*(?:-\s*)?(.+)$/u, /^\s*[✖✕×]\s+(.+)$/u, /^FAILED\s+(\S+)/u, /^\s*--- FAIL:\s+(\S+)/u];
+function failingTests(text) {
+  const names = new Set();
+  for (const line of String(text).split('\n')) {
+    if (/(?<!\\)#\s*(?:TODO|SKIP)\b/u.test(line)) continue;
+    const m = FAILING_TEST.map((re) => line.match(re)).find(Boolean);
+    const name = m?.[1].replace(/\s*\(?\d+(?:\.\d+)?\s*m?s\)?\s*$/u, '').trim();
+    if (name && name !== 'failing tests:') names.add(name);
+  }
+  return [...names].sort();
 }
 
 function verifyText(report, dryRun) {
@@ -1373,6 +1387,36 @@ function trustedRuns(root, firstSeen) {
 // does not say only that verify stops (review of readfirst#214: it stood beside "1 check(s) passed").
 const brokenMapLine = (broken, ran = false) => `${MAP_PATH} is broken (${broken.length} problem${broken.length === 1 ? '' : 's'}; first: ${broken[0]})${ran ? ': the stop still read it and used what it gives; read, diff and verify stop until it is fixed' : ', so read, diff and verify stop until it is fixed'}: \`npx readfirst check\` lists the problems and \`npx readfirst fix\` repairs most.`;
 
+// A failing check's id, `red` and five digits: from the repository (its git common folder, so every worktree of it
+// gives the same), the command and the failing tests it names (failingTests; else its status and exit), so the same
+// failure has the same id in every session and another failure, a new failing test among them, has another.
+const redId = (repo, c) => `red${String(Number.parseInt(createHash('sha1').update([repo, c.run, ...(c.tests?.length ? c.tests : [`${c.status} ${c.code}`])].join('\0')).digest('hex').slice(0, 8), 16) % 100000).padStart(5, '0')}`;
+// The failures the owner let pass in this session: `allow:red12345` in a message the owner wrote, read from the
+// transcript Claude Code names in the hook's input (transcript_path). Only a prompt of the owner's counts: a user entry
+// Claude Code marks as the person's (origin.kind human), or an owner's message queued while a turn ran (an attachment
+// so marked), never a tool's result, a hook's feedback (isMeta: the stop's own words name the ids), a compact summary,
+// a subagent's prompt or a task's notice. What the agent writes, in its text, a command or a file, allows nothing; so do
+// a transcript that cannot be read and one from a Claude Code that does not mark who wrote an entry (no origin).
+function ownerAllows(path) {
+  const ids = new Set();
+  let text = '';
+  try { text = path ? readFileSync(path, 'utf8') : ''; } catch { return ids; }
+  for (const line of text.split('\n')) {
+    if (!line.includes('allow:')) continue;
+    let e = null;
+    try { e = JSON.parse(line); } catch { continue; }
+    const human = (o) => o?.kind === 'human';
+    let said = null;
+    if (e?.type === 'attachment' && e.attachment?.type === 'queued_command' && human(e.attachment.origin)) said = e.attachment.prompt;
+    else if (e?.type === 'user' && human(e.origin) && !e.isMeta && !e.isCompactSummary && !e.isSidechain) {
+      const c = e.message?.content;
+      said = typeof c === 'string' ? c : Array.isArray(c) && !c.some((p) => p?.type === 'tool_result') ? c.filter((p) => p?.type === 'text').map((p) => p.text).join('\n') : null;
+    }
+    for (const m of String(said ?? '').matchAll(/\ballow:(red\d{5})\b/gu)) ids.add(m[1]);
+  }
+  return ids;
+}
+
 // Claude Code Stop hook (opt-in, `hook --install --verify`): before Claude Code ends its turn, run the map's checks for the
 // files it edited in this session that are still changed. A failing check blocks the stop once, with the failure as the
 // reason, so the agent fixes it; on the second stop of the same turn it lets go, so a check it cannot fix never traps
@@ -1461,6 +1505,9 @@ export function runStopHook(input, { stateDir = tmpdir(), timeout = 600 } = {}) 
   const found = [];
   const notes = [];
   const unchecked = [];
+  // The failures the owner let pass (ownerAllows), read from the transcript once, and only by a stop where a check failed.
+  let ownerOk = null;
+  const allows = () => (ownerOk ??= ownerAllows(event.transcript_path));
   if (lost.length) {
     // Named with git's own words for the first folder, refused once for these files and that kind of error, as a
     // stopFor that throws is.
@@ -1485,7 +1532,7 @@ export function runStopHook(input, { stateDir = tmpdir(), timeout = 600 } = {}) 
     try { addSeen(stateDir, event.session_id, {}, Object.fromEntries(files.map((f) => [`gone:${f}`, Date.now()]))); } catch { /* said again next time */ }
   }
   for (const [root, edited] of [...byRoot].sort(([a], [b]) => a.localeCompare(b))) {
-    const r = stopFor(root, edited, timeout, byRoot.size > 1, firstSeen.get(root), { said, say, answers: givenAnswers(seen), head: headOf(seen, root), start: baseOf(seen, root), unlooked: gated ? unlooked.get(root) ?? [] : [], asked, unanswered });
+    const r = stopFor(root, edited, timeout, byRoot.size > 1, firstSeen.get(root), { said, say, answers: givenAnswers(seen), head: headOf(seen, root), start: baseOf(seen, root), unlooked: gated ? unlooked.get(root) ?? [] : [], asked, unanswered, allows });
     if (r?.note) notes.push(r.note);
     if (r?.unchecked) unchecked.push(r.unchecked);
     if (r?.found) found.push(...r.found);
@@ -1589,7 +1636,7 @@ export function hookReport({ stateDir = tmpdir() } = {}) {
 // names the items whose last answer the change does not bear out.
 // head: the commit the session started from there (headOf), null when the state does not say; start: what the working
 // tree held then (baseOf), null when the state does not say.
-function stopFor(root, edited, timeout, named, since, { said = () => false, say = () => {}, answers = [], head = null, start = null, unlooked = [], asked = new Set(), unanswered = new Set() } = {}) {
+function stopFor(root, edited, timeout, named, since, { said = () => false, say = () => {}, answers = [], head = null, start = null, unlooked = [], asked = new Set(), unanswered = new Set(), allows = () => new Set() } = {}) {
   try {
     if (!existsSync(join(root, MAP_PATH))) {
       // No map here means nothing to check, unless the commit has one that is not in the working tree (a sparse
@@ -1812,8 +1859,19 @@ function stopFor(root, edited, timeout, named, since, { said = () => false, say 
     const skipped = list.checks.filter((c) => !trusted.runs.has(c.run)).map((c) => c.run);
     const result = verifyChecks(root, list.checks.filter((c) => trusted.runs.has(c.run)), { timeout });
     const failed = result.filter((c) => c.status !== 'pass');
-    // A done whose item has checks (a rule's own, a risk's group's) that did not all pass in this run.
-    const passed = new Set(result.filter((c) => c.status === 'pass').map((c) => c.run));
+    // A failure the owner let pass in this session (`allow:<its id>` in a message of theirs: ownerAllows, read only when
+    // a check failed) is not refused, and is said with its id. Any other failure, the same check with another failing
+    // test among them, has another id and is refused as before; the refusal gives each its id, for the owner to name.
+    // Until 2026-12-12 a failure the owner knew and let stand refused every turn's stop (stop-repeats-known-red).
+    const repo = failed.length ? repoIdOf(root) ?? root : root;
+    for (const c of failed) c.red = redId(repo, c);
+    const ok = failed.length ? allows() : new Set();
+    const allowed = failed.filter((c) => ok.has(c.red));
+    const blocking = failed.filter((c) => !ok.has(c.red));
+    const allowedLine = allowed.length ? ` ${allowed.map((c) => `\`${c.run}\``).join(', ')} failed as the owner allowed in this session (${allowed.map((c) => `allow:${c.red}`).join(', ')}), so ${allowed.length === 1 ? 'it is' : 'they are'} not refused.` : '';
+    // A done whose item has checks (a rule's own, a risk's group's) that did not all pass in this run. A failure the owner
+    // allowed counts as passed here: it is the same failure, no new failing test.
+    const passed = new Set(result.filter((c) => c.status === 'pass' || ok.has(c.red)).map((c) => c.run));
     for (const [id, row] of items) {
       if (last.get(id)?.answer !== 'done') continue;
       const own = id.startsWith('rule:') ? (map.rules ?? []).find((r) => r.id === row.id)?.checks : (map.groups ?? []).find((g) => g.id === row.group)?.checks;
@@ -1832,17 +1890,18 @@ function stopFor(root, edited, timeout, named, since, { said = () => false, say 
     const tally = {
       asked: list.checks.length + list.together.length,
       acted: result.length - failed.length + list.together.length - missing.length,
-      notActed: [...failed.map((c) => `\`${c.run}\` ${c.status}`), ...skipped.map((r) => `\`${r}\` not run`), ...missing.map((t) => `${t.also.join(', ')} not changed with ${t.for.join(', ')}`)],
+      notActed: [...failed.map((c) => `\`${c.run}\` ${c.status}${ok.has(c.red) ? ` (allowed: ${c.red})` : ''}`), ...skipped.map((r) => `\`${r}\` not run`), ...missing.map((t) => `${t.also.join(', ')} not changed with ${t.for.join(', ')}`)],
     };
-    if (!failed.length && !missing.length && !brokenLine && !blockNotRun && !answersSaid && !unaskedSaid) return { tally, found, note: noteWith(noStart), pass: `readfirst verify${at}: ${result.length} check(s) passed for ${targets.length} edited file(s).${notRun}${fromCommands}` };
+    if (!blocking.length && !missing.length && !brokenLine && !blockNotRun && !answersSaid && !unaskedSaid) return { tally, found, note: noteWith(noStart), pass: `readfirst verify${at}: ${result.length - allowed.length} check(s) passed for ${targets.length} edited file(s).${allowedLine}${notRun}${fromCommands}` };
     return { tally, found, note: noteWith(noStart), block: [
       ...(brokenLine ? [brokenLine] : []),
       ...(answersSaid ? [answersSaid] : []),
       ...(unaskedSaid ? [unaskedSaid] : []),
-      ...(failed.length ? [`readfirst verify${at}: ${failed.length} of ${result.length} check(s) the map lists for the files you edited failed. Fix them before you finish.${notRun}${fromCommands}`] : []),
-      ...(blockNotRun && !failed.length ? [`readfirst verify${at}: ${skipped.length} check(s) the map lists for the files you edited did not run (${result.length} ran and passed).${notRun} Run it, or say why they need not run, before you finish.${fromCommands}`] : []),
+      ...(blocking.length ? [`readfirst verify${at}: ${blocking.length} of ${result.length} check(s) the map lists for the files you edited failed. Fix them before you finish. If one is a failure the owner knows and lets stand, only the owner can let it pass, by writing \`allow:<its id>\` (${blocking.map((c) => c.red).join(', ')}) in a message of their own: an allow you write is not read.${allowedLine}${notRun}${fromCommands}`] : []),
+      ...(blockNotRun && !blocking.length ? [`readfirst verify${at}: ${skipped.length} check(s) the map lists for the files you edited did not run (${result.length - allowed.length} ran and passed).${allowedLine}${notRun} Run it, or say why they need not run, before you finish.${fromCommands}`] : []),
+      ...(allowed.length && !blocking.length && !blockNotRun ? [`readfirst verify${at}:${allowedLine}`] : []),
       ...missing.map((t) => `readfirst${at}: ${t.for.join(', ')} changed, but none of ${t.also.join(', ')} did. The map says they change together: ${t.why}. Change it too, or say why it does not apply, before you finish.`),
-      ...failed.map((c) => `\n--- ${c.run} (${c.status}${c.code != null ? `, exit ${c.code}` : ''})${c.why ? ` covers ${c.why}` : ''}; last lines:\n${c.output ?? ''}${c.hint ? `\nIt looks like ${c.hint}.` : ''}`),
+      ...blocking.map((c) => `\n--- ${c.run} (${c.status}${c.code != null ? `, exit ${c.code}` : ''}; id ${c.red})${c.why ? ` covers ${c.why}` : ''}; last lines:\n${c.output ?? ''}${c.hint ? `\nIt looks like ${c.hint}.` : ''}`),
     ].join('\n') };
   } catch (e) {
     // The stop could not check this repository (a broken index, a git that fails): until this said nothing at all, and
