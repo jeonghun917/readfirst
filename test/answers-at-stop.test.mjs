@@ -58,6 +58,11 @@ test('a not-this the final diff does not bear out refuses the stop once, naming 
   assert.match(out.reason, new RegExp(`1 answer\\(s\\) of this session the change does not bear out:\\n- \`${ID.both}\` was answered not-this \\(\`beta\`\\), but the change touches it by \`alpha\``, 'u'));
   assert.match(out.reason, /readfirst, this session: .*; 1 answer\(s\) the change does not bear out\./u);
   assert.notEqual(s.stop()?.decision, 'block', 'once for the same items, so a stop cannot loop');
+  // The stop keeps the names the diff touched the item by as asked, so the gate takes a not-this naming them: it holds
+  // a not-this to the names an item was asked by, and had asked this one by the edit's `beta` alone (2026-12-14: the
+  // stop named a name, the gate refused the answer that named it).
+  assert.equal(s.answer([{ item: ID.both, answer: 'not-this', because: 'the cache is keyed on beta; alpha only gains a + 0', symbols: ['alpha', 'beta'] }]), null, 'the not-this the stop asked for is taken');
+  assert.doesNotMatch(JSON.stringify(s.stop() ?? {}), /does not bear out:/u, 'and the next stop finds it borne out');
 });
 
 test('a not-this is judged on the session\'s own diff: a commit on the branch before the session does not count against it', () => {

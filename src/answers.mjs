@@ -5,8 +5,10 @@
 //
 // The answer is a literal argument of one command, read from the command line as the shell hands it over
 // (commandWords in src/bash-writes.mjs): `$(cat a.json)`, a variable (even one the command sets), a here-document or
-// a pipe is no answer, for the reason a hidden read is no read. The hook keeps an answer only when its call is let
-// through, and it counts from the next call on.
+// standard input is no answer, for the reason a hidden read is no read. Where its output goes does not matter: the
+// command reads only its argument, so `readfirst answer '<json>' 2>&1 | tail -3` is an answer (it was refused as in a
+// pipeline until 2026-12-15: ledger gate-answer-refused-in-pipeline). The hook keeps an answer only when its call is
+// let through, and it counts from the next call on.
 //
 // The hook state keeps, per session (src/cli.mjs, appended as [key, time] lines):
 // - `ask:<JSON [item, by]>`: the gate asked the item, which the change touched by those names (none: not judged);
@@ -67,7 +69,9 @@ export function readfirstAt(w, sub) {
 }
 // Each `readfirst answer` a Bash command runs, as the shell hands its words over: [{ text }] for one read, [{ why }]
 // for one that gives no readable answer. A command inside a function body is not run where it is written and is left
-// out. A word that takes anything from a variable, even one the command sets, is no answer (`literal`).
+// out. A word that takes anything from a variable, even one the command sets, is no answer (`literal`). A pipe on
+// either side is no reason: `readfirst answer` never reads standard input, so one fed by a pipe has the argument it
+// is given or none, and xargs, which turns its input into arguments, is no launcher readfirstRun reads through.
 export function answerRuns(command, cwd) {
   const out = [];
   if (!/\banswer\b/u.test(String(command ?? ''))) return out;
@@ -77,8 +81,7 @@ export function answerRuns(command, cwd) {
     const run = readfirstAt(w, 'answer');
     if (!run) continue;
     const arg = w[run.sub + 1];
-    if (c.pipe) out.push({ why: 'it is in a pipeline: give the JSON as its one quoted argument, not on standard input' });
-    else if (!arg) out.push({ why: 'it has no argument (a here-document or standard input is not read): give the JSON as its one quoted argument' });
+    if (!arg) out.push({ why: 'it has no argument (a here-document, a pipe or anything else on standard input is not read): give the JSON as its one quoted argument' });
     else if (!arg.known || !literal(arg.raw ?? '')) out.push({ why: 'its argument is not written out in the command ($( ), a file or a variable): an answer is one literal argument, the JSON itself in single quotes' });
     else if (w.length > run.sub + 2) out.push({ why: `it has ${w.length - run.sub - 1} arguments: give the whole JSON as one quoted argument` });
     else out.push({ text: arg.text });
@@ -228,6 +231,10 @@ export function wideItems(tallies) {
   return [...by.values()].filter((r) => r.sessions >= WIDE_FROM && r.notThis * 2 > r.sessions).sort((a, b) => b.notThis - a.notThis || a.id.localeCompare(b.id));
 }
 
+// Said beside each item the gate asks that readfirst could not judge (no names the change touched it by): answersIn
+// refuses a not-this there, so the refusal does not offer it to that item (until 2026-12-15 the one list of kinds
+// offered it to every item: ledger answer-not-this-offered-but-refused).
+export const NOT_JUDGED_KINDS = '; answer keeps, done or unsure: a not-this names what the change touched it by, and there is none';
 // How to answer, for the gate's refusal.
-export const ANSWER_HOW = `npx readfirst answer '[{"item":"<id>","answer":"keeps|not-this|done|unsure","because":"<one sentence>","symbols":["<name>"]}]'`;
+export const ANSWER_HOW =`npx readfirst answer '[{"item":"<id>","answer":"keeps|not-this|done|unsure","because":"<one sentence>","symbols":["<name>"]}]'`;
 export const ANSWER_KINDS_LINE = KIND_LINE;

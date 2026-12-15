@@ -57,7 +57,9 @@ test('an answer through a shell -c is one only when the string is written out, w
   assert.deepEqual(why(`X='{}'; sh -c "readfirst answer \\"$X\\""`), ['its argument is']);
   assert.deepEqual(why(`sh -c "readfirst answer '$X'"`), ['its argument is']);
   assert.deepEqual(why(`sh -c 'readfirst answer "$1"' _ '{}'`), ['its argument is']);
-  assert.deepEqual(why(`sh -c "readfirst answer '{}'" | cat`), ['it is in']);
+  // Its output piped is still an answer: the command reads only its argument (refused as in a pipeline until 2026-12-15).
+  assert.deepEqual(why(`sh -c "readfirst answer '{}'" | cat`), ['answer']);
+  assert.deepEqual(why(`echo x | sh -c "readfirst answer"`), ['it has no']);
   assert.deepEqual(why(`f() { sh -c "readfirst answer '{}'"; }`), [], 'a function body is not run where it is written');
 });
 
