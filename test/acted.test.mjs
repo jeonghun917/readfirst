@@ -55,6 +55,21 @@ test('a refused edit made again at once is counted; one with another call in bet
   assert.match(report, /made again at once with nothing in between: 1, in 1 session\(s\)/u);
 });
 
+test('two edits of one file sent together and refused together are two calls, not a resend; the same edit again is one (ledger batched-edits-counted-as-unread-resends)', () => {
+  const root = repo();
+  const stateDir = mkdtempSync(join(tmpdir(), 'readfirst-acted-state-'));
+  const session = `batch-${process.pid}`;
+  const edit = (new_string, now) => runHook(JSON.stringify({ session_id: session, cwd: root, tool_name: 'Edit', tool_input: { file_path: join(root, 'src/a.js'), old_string: 'export const a = 1;', new_string } }), { stateDir, gate: true, now });
+  const resent = () => readFileSync(join(stateDir, `readfirst-hook-${session}.lines`), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)[0]).filter((k) => k.startsWith('resent:')).length;
+  // One response, two Edits of src/a.js: the gate refuses both, the second with nothing in between.
+  assert.match(edit('export const a = 2;', 1000), /"permissionDecision":"deny"/u);
+  assert.match(edit('export const a = 3;', 2000), /"permissionDecision":"deny"/u);
+  assert.equal(resent(), 0, 'another edit of the same file is another call: until 2026-12-15 it counted as the first made again unread');
+  // The second made again at once, nothing answered: that is a resend.
+  assert.match(edit('export const a = 3;', 3000), /"permissionDecision":"deny"/u);
+  assert.equal(resent(), 1);
+});
+
 test('the report names every item not done, most often first; with nothing kept it says so', () => {
   const stateDir = mkdtempSync(join(tmpdir(), 'readfirst-acted-report-'));
   assert.match(hookReport({ stateDir }), /no session has been recorded yet/u);

@@ -90,14 +90,14 @@ test('an answer and a write in one command is refused, and a refused call\'s ans
   assert.equal(decision(s.call('Edit', inBeta(s.root))), 'through');
 });
 
-test('an answer from $(cat f), a variable (even one the command sets), a here-document or a pipe is not read, and nothing of it is kept', () => {
+test('an answer from $(cat f), a variable (even one the command sets), a here-document or a pipe into it is not read, and nothing of it is kept', () => {
   const s = session();
   const ids = asked(s.call('Edit', inBeta(s.root)));
   const json = JSON.stringify(keeps(...ids));
   const quoted = `'${json.replace(/'/gu, "'\\''")}'`;
   writeFileSync(join(s.root, 'a.json'), json);
   // A variable is no answer even when the command sets it: the answer is one literal argument.
-  for (const command of ['npx readfirst answer "$(cat a.json)"', 'npx readfirst answer "$ANSWERS"', `J=${quoted}; npx readfirst answer "$J"`, `J=${quoted}; npx readfirst answer $J`, `npx readfirst answer "\`cat a.json\`"`, `npx readfirst answer <<'E'\n${json}\nE`, 'cat a.json | npx readfirst answer', `npx readfirst answer ${quoted} | tail -1`]) {
+  for (const command of ['npx readfirst answer "$(cat a.json)"', 'npx readfirst answer "$ANSWERS"', `J=${quoted}; npx readfirst answer "$J"`, `J=${quoted}; npx readfirst answer $J`, `npx readfirst answer "\`cat a.json\`"`, `npx readfirst answer <<'E'\n${json}\nE`, 'cat a.json | npx readfirst answer', 'cat a.json | npx readfirst answer 2>&1 | tail -1']) {
     const out = s.bash(command);
     assert.equal(out?.permissionDecision, 'deny', command);
     assert.match(out.permissionDecisionReason, /nothing of this answer is kept:\n- `readfirst answer` is not read: /u, command);
@@ -108,6 +108,24 @@ test('an answer from $(cat f), a variable (even one the command sets), a here-do
   assert.equal(s.bash(`npx readfirst answer ${quoted}`), null);
   assert.equal(decision(s.call('Edit', inBeta(s.root))), 'through');
   assert.equal(s.bash(`npx readfirst answer "${json.replace(/"/gu, '\\"')}"`), null, 'double quotes with escaped quotes inside');
+});
+
+test('an answer whose output goes into a pipe is read: the command reads only its argument (ledger gate-answer-refused-in-pipeline)', () => {
+  const s = session();
+  const ids = asked(s.call('Edit', inBeta(s.root)));
+  const [first, ...rest] = ids;
+  // Its output cut or filtered, as agents do to keep a reply short: until 2026-12-15 refused as "in a pipeline".
+  assert.equal(s.bash(`${answer(keeps(first))} 2>&1 | tail -3`), null, 'output into a pipe');
+  // A pipe into it gives it nothing: it never reads standard input, so the argument it is given is the answer.
+  assert.equal(s.bash(`echo ignored | ${answer(keeps(...rest))}`), null, 'a pipe into it, with the answer as its argument');
+  assert.equal(decision(s.call('Edit', inBeta(s.root))), 'through', 'both answers were kept');
+});
+
+test('an item readfirst could not judge is asked with the kinds it takes: no not-this (ledger answer-not-this-offered-but-refused)', () => {
+  const s = session();
+  const reason = s.call('Edit', inBeta(s.root)).permissionDecisionReason;
+  assert.match(reason, new RegExp(`- \`${ID.prose}\` \\(not judged: [^)]*; answer keeps, done or unsure: a not-this names what the change touched it by, and there is none\\)`, 'u'));
+  assert.match(reason, new RegExp(`- \`${ID.rule}\` \\(touched by \`beta\`\\)`, 'u'), 'an item touched takes every kind');
 });
 
 test('an answer is checked: ids asked, a kind, a because, and a not-this no wider than what the change touched', () => {

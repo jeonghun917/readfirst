@@ -34,7 +34,7 @@ import { MAP_PATH, draftChecks, draftMap, fixMap, mapProblems, matcher, migrateM
 import { agentBrief } from './prompt.mjs';
 import { pendingDue, pendingLine, pendingUpkeep } from './pending.mjs';
 import { bashReads, below, commandWords, readfirstCommands, readfirstRun, shellWrites, VALUES } from './bash-writes.mjs';
-import { ANSWER_HOW, ANSWER_KINDS, ANSWER_KINDS_LINE, answered, answersIn, givenAnswers, itemTally, lastAnswers, openUnsure, parseAnswer, readfirstAt, wideItems } from './answers.mjs';
+import { ANSWER_HOW, ANSWER_KINDS, ANSWER_KINDS_LINE, answered, answersIn, givenAnswers, itemTally, lastAnswers, NOT_JUDGED_KINDS, openUnsure, parseAnswer, readfirstAt, wideItems } from './answers.mjs';
 import { pinFiles, pinnedReadfirst, pinProblems } from './pins.mjs';
 import { audit, auditText, parseBlame, parseLog } from './audit.mjs';
 import { definitions, find, findText, meets, words } from './find.mjs';
@@ -555,10 +555,22 @@ function physical(abs) {
 }
 
 // Step 4, whether the notes were acted on (2026-11-10): every call the hook sees is kept as call:<sig>, a refusal by the
-// gate as denied:<sig>, and the same call made again with no other edit or command in between as resent:<sig>:<time>
+// gate as denied:<sig> (both by the call's content too, since 2026-12-15: callBody), and the same call made again with
+// no other edit or command in between as resent:<sig>:<time>
 // (the notes were likely not read: nothing was done between the refusal and the retry). The Stop hook counts them with
 // what the map asked and what was done (actedLine), and keeps one line per session in ACTED_LOG for `hook --report`.
 const callSig = (tool, targets) => createHash('sha1').update(`${tool}\0${targets.join('\0')}`).digest('hex').slice(0, 12);
+// What a call changes, for `call:` and `denied:`, which tell a resend (resentNow): two Edits of one file sent in one
+// response are two calls, and only the same call made again is one. Keyed by the tool and files alone, the second
+// edit of a file in a refused batch counted as its first made again unread (ledger batched-edits-counted-as-unread-
+// resends: 35 such in one session). A Bash call by its command, not its description. The other keys (`nofind:`,
+// `refused:`, `redone:`, `resent:`) keep callSig.
+const callBody = (tool, input) => JSON.stringify(tool === 'Bash' ? [input?.command]
+  : tool === 'Edit' ? [input?.old_string, input?.new_string, Boolean(input?.replace_all)]
+    : tool === 'MultiEdit' ? (Array.isArray(input?.edits) ? input.edits : []).map((e) => [e?.old_string, e?.new_string, Boolean(e?.replace_all)])
+      : tool === 'Write' ? [input?.content]
+        : tool === 'NotebookEdit' ? [input?.cell_id, input?.cell_type, input?.edit_mode, input?.new_source]
+          : [input ?? null]);
 // A call as a refusal names it, so the agent can tell which of the calls it sent in one response was refused (an Edit
 // by the first line of its old text; review of 2026-11-14: an error read against the wrong edit sent that edit twice).
 function callWhat(tool, input, targets, here = undefined) {
@@ -878,13 +890,15 @@ export function runHook(input, { now = Date.now(), stateDir = tmpdir(), gate = f
     const before = { ...seen };
     const save = () => { try { addSeen(stateDir, event.session_id, before, seen); return true; } catch { return false; } };
     const sig = callSig(tool, targets);
+    // The call with what it changes (callBody): `call:` and `denied:` are kept by it.
+    const same = createHash('sha1').update(`${sig}\0${callBody(tool, event.tool_input)}`).digest('hex').slice(0, 12);
     const prev = lastCall(seen);
     // The same call made again right after the gate refused it, with nothing in between: what the refusal asked to be
     // made again goes through (the files it had no time for, below). Kept as resent:, except a retry for files it had
     // no time for, which is what that refusal asked for, not a sign its notes went unread (review of readfirst#208).
-    const resentNow = Boolean(prev && prev[0] === `call:${sig}` && seen[`denied:${sig}`] === prev[1]);
+    const resentNow = Boolean(prev && prev[0] === `call:${same}` && seen[`denied:${same}`] === prev[1]);
     const markResent = () => { if (resentNow) seen[`resent:${sig}:${now}`] = now; };
-    seen[`call:${sig}`] = now;
+    seen[`call:${same}`] = now;
     // Each find is marked in the repository it runs in, and only when it asked something. One run in a folder in no
     // repository is kept as `findat:<folder>:<words>`, which counts for nothing: the refusal names it (findsElsewhere).
     for (const { query, at } of tool === 'Bash' ? findQueries(event.tool_input?.command, cwd) : []) {
@@ -1001,7 +1015,7 @@ export function runHook(input, { now = Date.now(), stateDir = tmpdir(), gate = f
     const edits = Boolean(written?.files.some((f) => !written.noEditTool?.includes(f)));
     const bashAsks = tool === 'Bash' && edits && asks.some((i) => i.state === itemState(null));
     const bashLine = bashAsks ? '\nA file a Bash command writes gives readfirst no edit to judge, so each of its items is asked; the same change made with Edit, MultiEdit or Write is judged, and asks only the items it touches.' : '';
-    const askLine = asks.length ? `readfirst: answer each of these before this change, as one quoted JSON argument, then make the same call again: ${ANSWER_HOW} (answer: ${ANSWER_KINDS_LINE}). An answer holds for this session while the change touches the item by the same names.\n- ${asks.map((i) => `\`${i.id}\` (${i.state})${i.shown ? '' : `: ${i.text}`}`).join('\n- ')}${bashLine}` : null;
+    const askLine = asks.length ? `readfirst: answer each of these before this change, as one quoted JSON argument, then make the same call again: ${ANSWER_HOW} (answer: ${ANSWER_KINDS_LINE}). An answer holds for this session while the change touches the item by the same names.\n- ${asks.map((i) => `\`${i.id}\` (${i.state}${i.by.length ? '' : NOT_JUDGED_KINDS})${i.shown ? '' : `: ${i.text}`}`).join('\n- ')}${bashLine}` : null;
     const waiting = pendingNotes(targets, seen, now);
     const known = new Map();
     const added = /^(?:Edit|Write|MultiEdit)$/u.test(tool) ? targets.map((abs) => { const root = rootOf(abs, known); return { abs, root, names: newCode(tool, event.tool_input, abs, root ? relative(root, abs) : abs) }; })
@@ -1032,7 +1046,7 @@ export function runHook(input, { now = Date.now(), stateDir = tmpdir(), gate = f
     // repository too slow for the budget the agent was told to make the same call forever (test/retry-goes-through.test.mjs).
     const askLate = late.length > 0 && !resentNow;
     if (!(late.length && !asks.length && !askFind && !askUnknown)) markResent();
-    if (gate && (asks.length || askLate || askFind || askUnknown)) seen[`denied:${sig}`] = now;
+    if (gate && (asks.length || askLate || askFind || askUnknown)) seen[`denied:${same}`] = now;
     if (!(gate && (asks.length || askLate || askFind || askUnknown))) Object.assign(seen, reads);
     // A refusal is kept with what was refused (`refused:<sig>:<call>`), so the stop can name a refused call never made
     // again: the others of its response went in without it.
@@ -1833,7 +1847,7 @@ function stopFor(root, edited, timeout, named, since, { said = () => false, say 
           if (!notThis.includes(it.id)) continue;
           const given = new Set(last.get(it.id).symbols);
           const outside = it.by.filter((s) => !given.has(s));
-          if (outside.length) untrue.push({ id: it.id, line: `\`${it.id}\` was answered not-this (${[...given].map((s) => `\`${s}\``).join(', ')}), but the change touches it by ${outside.map((s) => `\`${s}\``).join(', ')}` });
+          if (outside.length) untrue.push({ id: it.id, by: it.by, line: `\`${it.id}\` was answered not-this (${[...given].map((s) => `\`${s}\``).join(', ')}), but the change touches it by ${outside.map((s) => `\`${s}\``).join(', ')}` });
         }
       } catch (e) { noStart = [noStart, notCompared(`the session's diff could not be judged (${errorText(e)})`)].filter(Boolean).join('\n'); }
     }
@@ -1842,7 +1856,11 @@ function stopFor(root, edited, timeout, named, since, { said = () => false, say 
       const key = `untrue:${root}:${createHash('sha1').update(untrue.map((u) => u.id).sort().join('\0')).digest('hex').slice(0, 12)}`;
       if (said(key)) return null;
       say(key);
-      return `readfirst${at}: ${untrue.length} answer(s) of this session the change does not bear out:\n- ${untrue.map((u) => u.line).join('\n- ')}\nAnswer them again (${ANSWER_HOW}), or say why, before you finish.`;
+      // The names the session's diff touches a not-this's item by are kept as asked (`ask:`), so the gate takes an answer
+      // that names them: it holds a not-this to the names the item was asked by, and the gate had asked it by one edit's
+      // names only (2026-12-14: the stop named `bashReads` from an import line, and the gate refused a not-this naming it).
+      for (const u of untrue) if (u.by?.length) say(`ask:${JSON.stringify([u.id, u.by])}`);
+      return `readfirst${at}: ${untrue.length} answer(s) of this session the change does not bear out:\n- ${untrue.map((u) => u.line).join('\n- ')}\nAnswer them again (${ANSWER_HOW}; a not-this may name what the change touches each by, above), or say why, before you finish.`;
     };
     // Files left behind: what the map says changes together with an edited file, against everything changed so far,
     // the session's own commits included: they make a file count as edited, so its partner in the same commits counts
