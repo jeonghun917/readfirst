@@ -28,7 +28,9 @@
 //   { k: 'lit', v: 'None'|'True'|'False'|'num'|'str'|'tuple'|'list'|'dict'|'set', text?, uses?, items?, entries? }
 //   (uses: the values in an f-string's braces, up to a `!r` or a format spec; items: a tuple's, a list's or a set's
 //   values, a starred one with spread: '*'; entries: a dict's, [{ key, name?, value }] (name: a string key's text) or
-//   { spread: '**', value }; a comprehension has text, no items), { k: 'choice', cond, then, else } (`a if c else b`), { k: 'fn', scope } (a lambda), or
+//   { spread: '**', value }; a comprehension has text, no items), { k: 'choice', cond, then, else } (`a if c else b`),
+//   { k: 'either', op, of } (a fallback: `a ?? b`, `a || b`, `a or b`; op: the mark as written, of: the sides' values in
+//   order), { k: 'fn', scope } (a lambda), or
 //   { k: 'opaque', text }. await: true on a value that is awaited; binds: the name a walrus binds
 //   (`(m := f())` is f()'s value with binds { k: 'name', … }, so `if m := f():` is truthy of it). args[i]: { value, name? (a keyword), spread? }.
 // - a cond: { k: 'none', of, neg } (`x is None`, `x == None`; neg for `is not`, `!=`), { k: 'truthy', of },
@@ -708,22 +710,47 @@ function exprReader(F, L) {
     const c = colonOf(q, b);
     return c < b ? { k: 'choice', cond: cond(a, q), then: value(q + 1, c, true), else: value(c + 1, b, true) } : opaque(a, b);
   };
+  // A fallback: `a ?? b` or `a || b` (a script's), `a or b` (Python's), at depth 0 where no looser form holds it (value
+  // asks the looser ones first): { k: 'either', op, of }, the first side that is not null (`??`) or not falsy (`||`,
+  // `or`), else the last. One walk splits every link of a chain. Each side is read as written: one that is never null
+  // nor falsy (`x || {} || y`, `x || <A/> || y`) does not cut what follows, a reader that knows so can. A side that
+  // starts a Python lambda runs to the end, marks and all: the lambda's body holds them (`a or lambda: b or c` has two
+  // sides). Opaque, as before: `yield a or b` (it yields the fallback), `??` mixed with `||` (no valid script), a side
+  // left empty.
+  const fallback = (u) => L.or(u) || (L.nullishOp !== null && isPunct(u, L.nullishOp));
+  const either = (a, b) => {
+    if (word(a, 'yield')) return null;
+    const split = splitAt(T, a, b, fallback);
+    const lam = L.fn === 'lambda' ? split.findIndex(([x], i) => i > 0 && F.lambdaAt.has(x)) : -1;
+    const parts = lam < 0 ? split : [...split.slice(0, lam), [split[lam][0], b]];
+    if (parts.length < 2) return null;
+    const marks = new Set(parts.slice(0, -1).map(([, j]) => toks[j].v));
+    if (marks.size > 1 || parts.some(([x, y]) => x >= y)) return opaque(a, b);
+    return { k: 'either', op: [...marks][0], of: parts.map(([x, y]) => value(x, y, true)) };
+  };
 
   // The forms in the order they bind, loosest first: a function written here, a comma, await, `void 0`, a JSX
-  // element (its attributes hold `=`), a binding value, a conditional, `as`, then one chain or opaque. noComma: the
-  // caller knows a to b-1 holds no depth-0 comma, so a chain of conditionals is not searched for one at each link.
+  // element (its attributes hold `=`), a binding value, a conditional, a fallback, `as`, then one chain or opaque.
+  // noComma: the caller knows a to b-1 holds no depth-0 comma, so a chain of conditionals is not searched for one at
+  // each link. Await binds tighter than a fallback: `await a ?? b` awaits a, `await (a ?? b)` the whole.
   const value = nested((a, b, noComma = false) => {
     if (a >= b) return opaque(a, b);
     const fn = fnValue(a, b);
     if (fn) return fn;
     if (!noComma && firstAt(T, a, b, isComma) < b) return commaValue(a, b);
-    if (isWord(toks[a], 'await')) return { ...value(a + 1, b, true), await: true };
+    if (isWord(toks[a], 'await')) {
+      const rest = value(a + 1, b, true);
+      if (rest.k !== 'either' || (opens(toks[a + 1]) && closeOf(a + 1) === b - 1)) return { ...rest, await: true };
+      return { ...rest, of: [{ ...rest.of[0], await: true }, ...rest.of.slice(1)] };
+    }
     if (L.voidWord && word(a, 'void') && b === a + 2 && toks[a + 1].k === 'val') return { k: 'lit', v: 'undefined' };
     if (jsx && isPunct(toks[a], '<')) return { k: 'lit', v: 'jsx' };
     const bound = bindsValue(a, b);
     if (bound) return bound;
     const ternary = choice(a, b);
     if (ternary) return ternary;
+    const fell = either(a, b);
+    if (fell) return fell;
     if (L.as) {
       const asAt = firstAt(T, a, b, (u, j) => (isWord(u, 'as') || isWord(u, 'satisfies')) && !refAt.has(j));
       if (asAt < b && asAt > a) return { ...value(a, asAt, true), as: textOf(toks, asAt + 1, b) };

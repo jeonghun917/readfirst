@@ -94,13 +94,32 @@ test('flow, Python: a conditional expression is a choice; a call of a class the 
   assert.deepEqual(shape(steps[2].value), { k: 'call', callee: { k: 'ref', name: 'make' }, args: [], await: true });
 });
 
-test('flow, Python: arithmetic, comprehensions, `or` defaults and comparisons as values are opaque', () => {
+test('flow, Python: arithmetic, comprehensions, `and` and comparisons as values are opaque', () => {
   assert.deepEqual(valueOf('x + 1'), { k: 'opaque', text: 'x+1' });
-  assert.deepEqual(valueOf('x or y'), { k: 'opaque', text: 'x or y' });
+  assert.deepEqual(valueOf('x and y'), { k: 'opaque', text: 'x and y' });
   assert.deepEqual(valueOf('x is None'), { k: 'opaque', text: 'x is None' });
   assert.equal(valueOf('(a for a in x)').k, 'opaque');
   assert.deepEqual(valueOf('[a for a in x]'), { k: 'lit', v: 'list', text: '[a for a in x]' });
   assert.deepEqual(valueOf('f(x + 1)'), { k: 'call', callee: { k: 'ref', name: 'f' }, args: [{ value: { k: 'opaque', text: 'x+1' } }] });
+});
+
+test('flow, Python: an `or` default is either of its sides, each read by what binds tighter', () => {
+  const Y = { k: 'ref', name: 'y' };
+  const C = { k: 'ref', name: 'C' };
+  assert.deepEqual(valueOf('x or y or C'), { k: 'either', op: 'or', of: [X, Y, C] });
+  assert.deepEqual(valueOf('not x or C(y)'), { k: 'either', op: 'or', of: [{ k: 'opaque', text: 'not x' }, { k: 'call', callee: C, args: [{ value: Y }] }] });
+  assert.deepEqual(valueOf('x and y or C'), { k: 'either', op: 'or', of: [{ k: 'opaque', text: 'x and y' }, C] });
+  assert.deepEqual(valueOf('await x or y'), { k: 'either', op: 'or', of: [{ ...X, await: true }, Y] });
+  // A conditional and a comma bind looser; parentheses keep their own.
+  assert.deepEqual(valueOf('x or y if C else x'), { k: 'choice', cond: { k: 'truthy', of: C }, then: { k: 'either', op: 'or', of: [X, Y] }, else: X });
+  assert.deepEqual(valueOf('x or y, C'), { k: 'lit', v: 'tuple', items: [{ k: 'either', op: 'or', of: [X, Y] }, C] });
+  assert.deepEqual(valueOf('x or (y or C)'), { k: 'either', op: 'or', of: [X, { k: 'either', op: 'or', of: [Y, C] }] });
+  // A lambda runs to the end: the `or` after it is its body's.
+  const lam = valueOf('x or lambda: y or C');
+  assert.deepEqual(lam.of.map((v) => v.k), ['ref', 'fn']);
+  // A yield of the fallback, and a side left empty: opaque, as before.
+  assert.equal(shape(stepsOf('def g(x, y):\n    v = (yield x or y)\n', 'g')[0].value).k, 'opaque');
+  assert.equal(valueOf('x or').k, 'opaque');
 });
 
 test('flow, Python: a value nested deeper than CPython parses (200) is opaque with nesting, its text whole', () => {
@@ -307,12 +326,39 @@ test('flow, JS: values: optional chains, non-null, generic calls, new, templates
   assert.deepEqual(jsValue('x.sql`select ${y}`'), { k: 'call', callee: { k: 'attr', of: X, name: 'sql' }, args: [{ value: { k: 'lit', v: 'str', uses: [{ k: 'ref', name: 'y' }] } }], tagged: true });
   assert.deepEqual(shape(stepsOf('function f(x) {\n  void x.go();\n}\n', 'f', 'a.js')), [{ op: 'call', value: { k: 'call', callee: { k: 'attr', of: X, name: 'go' }, args: [] } }]);
   assert.deepEqual(jsValue('/a+/g'), { k: 'lit', v: 'regex' });
-  assert.equal(jsValue('x ?? y').k, 'opaque');
   assert.equal(jsValue('x + 1').k, 'opaque');
   assert.equal(jsValue('(a) => a').k, 'fn');
   assert.equal(jsValue('async function () {}').k, 'fn');
   assert.equal(jsValue('class extends C {}').k, 'class');
   assert.deepEqual(jsValue('<div a={x}>t</div>', 'a.jsx'), { k: 'lit', v: 'jsx' });
+});
+
+test('flow, JS: a fallback (`??`, `||`) is either of its sides; await and `as` go on the side they bind to', () => {
+  const Y = { k: 'ref', name: 'y' };
+  const C = { k: 'ref', name: 'C' };
+  // The singleton a module keeps on the global object (the Prisma client of four corpus repositories).
+  assert.deepEqual(jsValue('x.p ?? new C({ log: y })'), {
+    k: 'either', op: '??', of: [{ k: 'attr', of: X, name: 'p' }, { k: 'new', callee: C, args: [{ value: { k: 'lit', v: 'dict', entries: [{ name: 'log', value: Y }] } }] }],
+  });
+  assert.deepEqual(jsValue('x || y || C'), { k: 'either', op: '||', of: [X, Y, C] });
+  assert.deepEqual(jsValue('x && y || C'), { k: 'either', op: '||', of: [{ k: 'opaque', text: 'x&&y' }, C] });
+  assert.deepEqual(jsValue('x || y as C'), { k: 'either', op: '||', of: [X, { ...Y, as: 'C' }] });
+  assert.deepEqual(jsValue('(x || y) as C'), { k: 'either', op: '||', of: [X, Y], as: 'C' });
+  assert.deepEqual(jsValue('await x ?? await y ?? C'), { k: 'either', op: '??', of: [{ ...X, await: true }, { ...Y, await: true }, C] });
+  assert.deepEqual(jsValue('await (x ?? y)'), { k: 'either', op: '??', of: [X, Y], await: true });
+  // A conditional binds looser, an assignment in parentheses keeps its own.
+  assert.deepEqual(jsValue('x ? y || C : x').then, { k: 'either', op: '||', of: [Y, C] });
+  assert.equal(jsValue('x || y ? C : x').k, 'choice');
+  assert.deepEqual(jsValue('x || (y = C)'), { k: 'either', op: '||', of: [X, { ...C, binds: { k: 'name', name: 'y' } }] });
+  // A JSX element's text is the element's, and each side is read as written: one that is never falsy cuts nothing.
+  const JSX = { k: 'lit', v: 'jsx' };
+  assert.deepEqual(jsValue('x || <A>a || b</A>', 'a.jsx'), { k: 'either', op: '||', of: [X, JSX] });
+  assert.deepEqual(jsValue('x || <A/> || y', 'a.jsx'), { k: 'either', op: '||', of: [X, JSX, Y] });
+  assert.deepEqual(jsValue('x || {} || y'), { k: 'either', op: '||', of: [X, { k: 'lit', v: 'dict', entries: [] }, Y] });
+  // Opaque, as before: an augmented assignment, `??` mixed with `||` (no valid script), a side left empty.
+  assert.equal(jsValue('x ||= y').k, 'opaque');
+  assert.equal(jsValue('x ?? y || C').k, 'opaque');
+  assert.equal(jsValue('x ?? ').k, 'opaque');
 });
 
 test('flow, JS: declarations and assignments: patterns with keys, defaults and rest; chains, += and ++', () => {
@@ -509,6 +555,7 @@ const FLOW_SHAPES = {
   'py: a ternary chain': (n) => `v = ${'a if c else '.repeat(n / 12)}z\n`,
   'py: a ternary chain in a condition': (n) => `if ${'a if c else '.repeat(n / 12)}z:\n    pass\n`,
   'py: a run of not': (n) => `if ${'not '.repeat(n / 4)}x:\n    pass\n`,
+  'py: a long or default chain, then a lambda': (n) => `v = ${'x.a or '.repeat(n / 7)}lambda: y or z\n`,
   'py: deep parentheses in a condition': (n) => `if ${'('.repeat(n / 2)}x${')'.repeat(n / 2)}:\n    pass\n`,
   'py: deep subscripts': (n) => `v = a${'[b[c]]'.repeat(n / 6)}\n`,
   'py: calls nested in arithmetic': (n) => `v = ${'f(1 + '.repeat(n / 7)}x${')'.repeat(n / 7)}\n`,
@@ -523,6 +570,8 @@ const FLOW_SHAPES = {
   'js: a long else-if chain': (n) => `function f(x) {\n  if (x === null) y = 0;\n${Array.from({ length: n / 36 }, (_, i) => `  else if (x === ${i}) { y = x.a(); }\n`).join('')}}\n`,
   'js: a long && chain': (n) => `if (${'x != null && '.repeat(n / 13)}x) {}\n`,
   'js: a run of !': (n) => `if (${'!'.repeat(n / 2)}x) {}\n`,
+  'js: a long ?? chain': (n) => `const v = ${'x.a ?? '.repeat(n / 7)}y;\n`,
+  'js: a long || chain of awaits': (n) => `async function f() {\n  const v = ${'await x || '.repeat(n / 11)}y;\n}\n`,
   'js: a ternary chain': (n) => `const v = ${'c ? a : '.repeat(n / 8)}z;\n`,
   'js: a ternary chain in the middle': (n) => `const v = ${'c ? '.repeat(n / 8)}z${' : a'.repeat(n / 8)};\n`,
   'js: deep calls': (n) => `const v = ${'f('.repeat(n / 2)}x${')'.repeat(n / 2)};\n`,
