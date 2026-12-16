@@ -7,6 +7,14 @@
       "files": [
         "bin/**",
         "src/cli.mjs",
+        "src/repo.mjs",
+        "src/verify.mjs",
+        "src/notes.mjs",
+        "src/hook-state.mjs",
+        "src/hook-notes.mjs",
+        "src/hook-gate.mjs",
+        "src/hook-stop.mjs",
+        "src/install.mjs",
         "src/prompt.mjs",
         "src/mcp.mjs",
         "src/pending.mjs",
@@ -23,7 +31,7 @@
         {
           "text": "repoFiles lists untracked files that .gitignore does not exclude, so a stray scratch file in the working tree makes `check` fail and shows up in `diff`",
           "files": [
-            "src/cli.mjs"
+            "src/repo.mjs"
           ]
         },
         {
@@ -33,9 +41,9 @@
           ]
         },
         {
-          "text": "`check` reports map problems and exits 1. prompt goes through loadMap, which settles the map as check does (settleMap) and throws (exit 2 from bin) only on what check fails on. read, diff, view, verify and export --cursor use loadMapLenient (read and diff, and the PreToolUse hook and audit, also work with no map at all: they then show only where the code broke before, from git history, and `readList` gets a null map): they only note on stderr when the map is behind the code (files in no group, patterns for deleted files) and still throw when the map is broken in itself (mapProblems with placement: false) - src/cli.mjs:211",
+          "text": "`check` reports map problems and exits 1. prompt goes through loadMap, which settles the map as check does (settleMap) and throws (exit 2 from bin) only on what check fails on. read, diff, view, verify and export --cursor use loadMapLenient (read and diff, and the PreToolUse hook and audit, also work with no map at all: they then show only where the code broke before, from git history, and `readList` gets a null map): they only note on stderr when the map is behind the code (files in no group, patterns for deleted files) and still throw when the map is broken in itself (mapProblems with placement: false) - src/repo.mjs:71",
           "files": [
-            "src/cli.mjs",
+            "src/repo.mjs",
             "bin/**"
           ]
         },
@@ -52,25 +60,34 @@
         {
           "text": "verify runs the map's check commands with the shell in the repository root; a map is repository content and its commands run with the user's rights, so verify stays an explicit command, never called from the PreToolUse hook or the Action. The one exception is the opt-in Stop hook (`hook --install --verify`), and it runs only commands the base branch's map already lists (trustedRuns): a command a branch adds or changes is named, never run, so checking out someone's branch cannot run their new command. On the base branch itself (main with no origin/main) trustedRuns reads the map at the last commit older than the session's first mark, never HEAD: in 0.26.4 a command the session committed to the map ran. Every file readfirst writes in the checkout (init, fix, export --cursor, verify --record, view's default page) goes through mustBeInside first, and setup through outsideRepo: a symlink that leads outside the repository stops the write. A check the Stop hook does not run blocks the stop once per state of the files (a `notrun:` mark in the hook state) and tells the agent to run `npx readfirst verify`; before 0.27.1 it passed with a note.",
           "files": [
-            "src/cli.mjs"
+            "src/repo.mjs",
+            "src/hook-stop.mjs"
           ]
         },
         {
           "text": "the MCP server (`mcpHandler`, `serveMcp`) answers by calling main() again with --root for each tool call, so anything a command prints to stdout becomes the tool's text; stdout is also the JSON-RPC channel, so `mcp` itself must never write anything else to stdout. `mcp` is handled before main() looks up the repository (so it starts outside a git repository): it must not use root, files or the map itself, and the repository is looked up at each tool call (--root, or git rev-parse in the current directory), where a failure comes back as an isError result 'not inside a git repository'",
           "files": [
             "src/mcp.mjs",
-            "src/cli.mjs"
+            "src/cli.mjs",
+            "src/repo.mjs",
+            "src/verify.mjs",
+            "src/notes.mjs",
+            "src/hook-state.mjs",
+            "src/hook-notes.mjs",
+            "src/hook-gate.mjs",
+            "src/hook-stop.mjs",
+            "src/install.mjs"
           ]
         },
         {
           "text": "brokeBefore (src/history.mjs) runs one `git log` per code file for read, diff, the hook and the Action, and never throws: a missing git, a non-repository or a repository with no commits gives {} (nothing shown). A shallow clone with fewer than 200 commits gives { notFetched: true } for files with nothing to show, so a test that runs read in a `--depth 1` clone sees 'history not fetched'; a clone fetched to depth 200 or more counts as having the history",
           "files": [
-            "src/cli.mjs",
+            "src/repo.mjs",
             "src/history.mjs"
           ]
         },
         {
-          "text": "runHook and runStopHook find the repository from each edited file, not from the session's folder: a session can start in a folder above several repositories, and the hook state keeps absolute paths (older state files with relative paths still read against the session's repository). The state is append-only (readfirst-hook-<session>.lines in the temp folder, one [key, time] JSON line per marked file, written in one append): hooks of one session run at the same time, and reading and rewriting one JSON object lost the files of all but the last writer. The older .json object file is still read (readSeen) and never written. Each path is resolved through symlinks first (physical(): the nearest existing folder through realpath), because git gives the physical top level: a file reached through a linked folder (/tmp/lnk -> /tmp/x/r, or macOS /var -> /private/var) would otherwise be outside its repository and the hook silent. Looking the root up from event.cwd again would make the hook silent in that setup (rootOf finds it per file) - src/cli.mjs:1143"
+          "text": "runHook and runStopHook find the repository from each edited file, not from the session's folder: a session can start in a folder above several repositories, and the hook state keeps absolute paths (older state files with relative paths still read against the session's repository). The state is append-only (readfirst-hook-<session>.lines in the temp folder, one [key, time] JSON line per marked file, written in one append): hooks of one session run at the same time, and reading and rewriting one JSON object lost the files of all but the last writer. The older .json object file is still read (readSeen) and never written. Each path is resolved through symlinks first (physical(): the nearest existing folder through realpath), because git gives the physical top level: a file reached through a linked folder (/tmp/lnk -> /tmp/x/r, or macOS /var -> /private/var) would otherwise be outside its repository and the hook silent. Looking the root up from event.cwd again would make the hook silent in that setup (rootOf finds it per file) - src/repo.mjs:153"
         },
         {
           "text": "the PreToolUse hook reads Bash commands too: src/bash-writes.mjs names the files a command writes (redirects, sed -i / perl -i, tee, cp/mv destinations, git checkout of paths, the files and commands of an awk program (awkOutputs), code that writes run by python/node/sh from -c, -e or a here-document: only the targets of its write calls, resolved by codeTargets from a literal, an assigned variable, a parameter, a for-loop, a glob or the script's arguments, else not known (no fallback since 2026-11-15)) and only those; file arguments are read per command through OPTIONS/options() in bash-writes.mjs: < and 2> redirects and option values (truncate -s N, sed -e/-f SCRIPT, cp/mv/install -t DIR, which is then the destination) are dropped first, and only -i, -i<suffix>, --in-place or a flag cluster reaching i make sed/perl write (perl -M<module>, -I<dir> do not); a command whose options are not in `OPTIONS` gets no option values dropped; segments split at ; && | |& a single & (background; not the & of &&, >&, &>, <&, nor an escaped \\; \\| or \\& (`\\;` split it until 2026-11-14): until 2026-11-13 `cmd & sed -i x f` hid the sed) and newlines outside quotes only, so node -e \"a; fs.writeFileSync(f)\" stays one command, and a here-document belongs to the last command on its line and its paths start after the cds before it; variables and writes it cannot place: the risk on shellWrites; a command that merely reads or runs tests must give none, or every Bash call would carry notes. The matcher in installHook and plugins/readfirst/hooks/hooks.json includes Bash; with --gate the first call on an unseen file is denied with the notes and the retry passes: the notes mark it seen. Quotes are read from the bracket table (the risk on scanText): they open again inside $( ) (so a > in python3 -c \"...\" inside \"$(...)\" is code, not a redirect; a regex once read `i>=0` there as a write to `=0`), and a quote that never closes is a plain character; $(( )) and $[ ] are blanked as quotes are",
@@ -79,16 +96,19 @@
           ]
         },
         {
-          "text": "`shellWrites` (src/bash-writes.mjs, since 2026-11-13) gives a Bash command's writes as { files, unknown, repos, noEditTool, worktrees }; bashWrites is its files. Words are read as the shell reads them (`shellWord`: quotes, backslash escapes, $NAME and ${NAME}), with the variables the command sets for itself (`follow`: NAME=value alone, in order; export, declare, local, readonly; a ( ) keeps its own; NAME=value before a command is that command's alone; cd sets PWD and OLDPWD) and those it starts with (`vars`: the hook passes its own environment, so $TMPDIR and $HOME are known; one not set there is not). What cannot be known (a variable set nowhere, a $( ), ${NAME:-x}, $1, a loop or read variable, relative paths after cd $D) is never named and never dropped: `unknown` gives the part, why and `prefix` (the folder it is known to be under). `$(mktemp ...)` is a new name in a known folder (`mktempUnder`: -p, --tmpdir, -t, the template's folder; `fresh`), a part only inside a file's name (`out-$k.txt`) is `direct` (nothing below), and a part inside one folder name (`/tmp/zz-$r/f`) is `within` (dir, pre, post): only folders of that shape below dir, not all of it. repos: the checkouts the command makes (git worktree add, clone, init); a write into one whose folder is known in full is listed in that checkout, not there yet. The PreToolUse hook (`couldLandIn` in src/cli.mjs, whatever folder the session runs in) refuses once with --gate (`unknown:<hash>`) when the write could land in a repository: the one holding its prefix, or (not fresh, not direct) one below it that the session used, that the command makes or that `reposUnder` finds on disk (`within` narrows the walk; 2000 folders and a fifth of the budget shared across the walks, a cut walk counts as possible); no prefix: any. The refusal names five and counts the rest. Else it is outside them all: quiet. The second review of 2026-11-13 found `/tmp/zz-$r/f` walked all of /tmp (12 s) and named hundreds of repositories",
+          "text": "`shellWrites` (src/bash-writes.mjs, since 2026-11-13) gives a Bash command's writes as { files, unknown, repos, noEditTool, worktrees }; bashWrites is its files. Words are read as the shell reads them (`shellWord`: quotes, backslash escapes, $NAME and ${NAME}), with the variables the command sets for itself (`follow`: NAME=value alone, in order; export, declare, local, readonly; a ( ) keeps its own; NAME=value before a command is that command's alone; cd sets PWD and OLDPWD) and those it starts with (`vars`: the hook passes its own environment, so $TMPDIR and $HOME are known; one not set there is not). What cannot be known (a variable set nowhere, a $( ), ${NAME:-x}, $1, a loop or read variable, relative paths after cd $D) is never named and never dropped: `unknown` gives the part, why and `prefix` (the folder it is known to be under). `$(mktemp ...)` is a new name in a known folder (`mktempUnder`: -p, --tmpdir, -t, the template's folder; `fresh`), a part only inside a file's name (`out-$k.txt`) is `direct` (nothing below), and a part inside one folder name (`/tmp/zz-$r/f`) is `within` (dir, pre, post): only folders of that shape below dir, not all of it. repos: the checkouts the command makes (git worktree add, clone, init); a write into one whose folder is known in full is listed in that checkout, not there yet. The PreToolUse hook (`couldLandIn` in src/hook-notes.mjs, whatever folder the session runs in) refuses once with --gate (`unknown:<hash>`) when the write could land in a repository: the one holding its prefix, or (not fresh, not direct) one below it that the session used, that the command makes or that `reposUnder` finds on disk (`within` narrows the walk; 2000 folders and a fifth of the budget shared across the walks, a cut walk counts as possible); no prefix: any. The refusal names five and counts the rest. Else it is outside them all: quiet. The second review of 2026-11-13 found `/tmp/zz-$r/f` walked all of /tmp (12 s) and named hundreds of repositories",
           "files": [
             "src/bash-writes.mjs"
           ]
         },
         {
-          "text": "A Bash command that adds a worktree and writes into it (`git worktree add ../w -b x && cp a.js ../w/src/b.js`): shellWrites gives each `git worktree add` whose folder, the folder git runs in and words are known in full as `worktrees` ({ at, from, branch, commit, detach }), and tags a write into a checkout the command makes with `checkout` and `file`. `newWorktree` (src/cli.mjs) works out what git will check out there (-b or -B: that branch; --detach, or another commit: the commit; no commit: the branch named as the folder; a local branch; a name only one remote has: that branch) and the commit it starts at, and runHook places the write (`placed`) as a file of the repository the worktree is added to: its notes and items, marks for the worktree's path and that branch, its start kept as `head:` and `base:` keys (headOf and baseOf compare the root as a path, `sameRoot`: on Windows git gives it with /). A `readfirst read` there in the same command counts for that branch. One it cannot place (a clone, an init, a name that resolves to nothing, a folder there and not empty) stays a write readfirst cannot place. A file is in a made checkout by `below` (path.relative; compared as text, none was on Windows). Until 2026-12-12 such a write was refused once with no notes, and the read was not counted. Since then also: a script file in no repository run from a folder in no repository (`script` and `runsIn` on the entry, from runFile, runScript and codeWrites; `outside` in couldLandIn) is shown without refusing (`refuses`), as that refusal named no file to read; the repositories the session used still get the start mark. One run from a repository, or kept in one, is refused once as before.",
+          "text": "A Bash command that adds a worktree and writes into it (`git worktree add ../w -b x && cp a.js ../w/src/b.js`): shellWrites gives each `git worktree add` whose folder, the folder git runs in and words are known in full as `worktrees` ({ at, from, branch, commit, detach }), and tags a write into a checkout the command makes with `checkout` and `file`. `newWorktree` (src/hook-notes.mjs) works out what git will check out there (-b or -B: that branch; --detach, or another commit: the commit; no commit: the branch named as the folder; a local branch; a name only one remote has: that branch) and the commit it starts at, and runHook places the write (`placed`) as a file of the repository the worktree is added to: its notes and items, marks for the worktree's path and that branch, its start kept as `head:` and `base:` keys (headOf and baseOf compare the root as a path, `sameRoot`: on Windows git gives it with /). A `readfirst read` there in the same command counts for that branch. One it cannot place (a clone, an init, a name that resolves to nothing, a folder there and not empty) stays a write readfirst cannot place. A file is in a made checkout by `below` (path.relative; compared as text, none was on Windows). Until 2026-12-12 such a write was refused once with no notes, and the read was not counted. Since then also: a script file in no repository run from a folder in no repository (`script` and `runsIn` on the entry, from runFile, runScript and codeWrites; `outside` in couldLandIn) is shown without refusing (`refuses`), as that refusal named no file to read; the repositories the session used still get the start mark. One run from a repository, or kept in one, is refused once as before.",
           "files": [
             "src/bash-writes.mjs",
-            "src/cli.mjs"
+            "src/repo.mjs",
+            "src/hook-state.mjs",
+            "src/hook-notes.mjs",
+            "src/hook-gate.mjs"
           ]
         },
         {
@@ -128,7 +148,7 @@
           ]
         },
         {
-          "text": "Bash commands that change files with no redirect (src/bash-writes.mjs): touch, rm, unlink and sort -o name their files, mv the files it takes away as well as where they go (`copies`; only where they go until 2026-11-15, so a file the map holds was moved off through the gate unread), a name after `--` that starts with a - is written (`operand`: add() leaves out words that start with -), and the backup a command keeps is named (sed -i.bak, perl -i.orig: `inPlaceSuffix`; cp, mv or install with -b, --backup or -S, when the file it lands on is there: `backupSuffix`; a numbered one is not known, beside the file; a suffix with a * or a / is not named), git apply and patch the files their patch names (`diffPaths`; a patch not read, or patch without -p, is not known; patch -d DIR puts every path it is given and every name in the patch under DIR, missed until 2026-11-15; each -d, and each git -C, moves on from the one before, and one known only when it runs may be absolute (`foldDirs`, which never joins through such a part); in any write, cd or folder option (patch -d, git -C, npm --prefix), a `..` after a part not known climbs one folder per `..` from what is known before it, as the part may be empty (`climb`; not in a cd or folder option until 2026-11-15); a prefix is that folder written once, ending in one / (`knownFolder`): `//` and `/a/b/../` matched no repository in couldLandIn until 2026-11-15), npm version / pkg set package.json, and a git command that changes tracked files it does not name (merge, rebase, pull, a stash, reset --hard, clean -f, a checkout to another commit: `gitMoves`) or a package install is not known under its folder, and but for clean is shown without refusing (`moves`; `refuses` in src/cli.mjs: what a checkout, merge, reset or pull brings is committed code, whose checks are its commit's PR, and the Stop hook does not check it; a stash pop leaves the tree changed and is checked; an edit on top is asked about) (all missed until 2026-11-14).",
+          "text": "Bash commands that change files with no redirect (src/bash-writes.mjs): touch, rm, unlink and sort -o name their files, mv the files it takes away as well as where they go (`copies`; only where they go until 2026-11-15, so a file the map holds was moved off through the gate unread), a name after `--` that starts with a - is written (`operand`: add() leaves out words that start with -), and the backup a command keeps is named (sed -i.bak, perl -i.orig: `inPlaceSuffix`; cp, mv or install with -b, --backup or -S, when the file it lands on is there: `backupSuffix`; a numbered one is not known, beside the file; a suffix with a * or a / is not named), git apply and patch the files their patch names (`diffPaths`; a patch not read, or patch without -p, is not known; patch -d DIR puts every path it is given and every name in the patch under DIR, missed until 2026-11-15; each -d, and each git -C, moves on from the one before, and one known only when it runs may be absolute (`foldDirs`, which never joins through such a part); in any write, cd or folder option (patch -d, git -C, npm --prefix), a `..` after a part not known climbs one folder per `..` from what is known before it, as the part may be empty (`climb`; not in a cd or folder option until 2026-11-15); a prefix is that folder written once, ending in one / (`knownFolder`): `//` and `/a/b/../` matched no repository in couldLandIn until 2026-11-15), npm version / pkg set package.json, and a git command that changes tracked files it does not name (merge, rebase, pull, a stash, reset --hard, clean -f, a checkout to another commit: `gitMoves`) or a package install is not known under its folder, and but for clean is shown without refusing (`moves`; `refuses` in src/hook-notes.mjs: what a checkout, merge, reset or pull brings is committed code, whose checks are its commit's PR, and the Stop hook does not check it; a stash pop leaves the tree changed and is checked; an edit on top is asked about) (all missed until 2026-11-14).",
           "files": [
             "src/bash-writes.mjs"
           ]
@@ -137,33 +157,44 @@
           "text": "src/pending.mjs reads the hosted upkeep branch (refs/remotes/*/readfirst/upkeep) from the clone's refs only, as of the last fetch (no-network-in-cli): `pending`, the MCP tool pending_map_edits and the PreToolUse hook (once per session per repository, after MIN_DAYS or MIN_MERGES) use it. The hook adds the line as context and never denies for it, even with --gate. The branch name is the hosted upkeep's: if the server renames it, this goes silent",
           "files": [
             "src/pending.mjs",
-            "src/cli.mjs"
-          ]
-        },
-        {
-          "text": "hook state keys (src/cli.mjs): a file's absolute path (notes shown; checked at the stop), `touched:<path>` (no time left to look it up: checked at the stop, looked up on the next call), `start:<root>` (the session's first call in that repository that wrote nothing readfirst can name: the Stop hook then also checks every changed file whose mtime is newer, so a file a script wrote is not skipped), `pending:<root>` and `notrun:<root>:<state>` (the stop blocked once for checks not run at this state of the files), and since 0.31.0 `call:<sig>` (every call the hook saw), `denied:<sig>` (the gate refused it) and `resent:<sig>:<time>` (the same call made again with nothing in between; `call:` and `denied:` hash what it changes too, `callBody`), and in the release after 0.31.0 `find:<repo>` and `findwords:<repo>:<words>` (a Bash call ran readfirst find there, and what it asked: the find-first gate's risk), `findat:<folder>:<words>` (one run in no repository: it opens nothing), `nofind:<sig>:<names>` (the gate refused new code no find asked about; a find after it lets the call through) and `nofindwrite:<sig>` (new code written without one; counted at the stop), and `shown:` and `read:` (the next risk), and `unknown:<hash>` (a Bash write shellWrites cannot place: refused once with --gate, let through when made again; `commandKey` hashes the command, its folder and that folder's repository; a key of the command alone, from before 2026-11-14, counts), `misread:<hash>` (a shell reader threw on it; also unknown) and `failed:<tool>:<error>` (the hook failed on a call and let it through; one key per kind of error, its quoted values and numbers left out), `ask:`, `answer:`, `unsure:`, `untrue:`, `head:`, `base:` (the risk on src/answers.mjs), `unasked:`, `refused:`, `redone:` (own risks). runStopHook skips every tagged key but start and touched: a new kind of key must go into its tag list, or it is read as a file path (harmless only while stopFor drops paths git does not list).",
-          "files": [
-            "src/cli.mjs"
-          ]
-        },
-        {
-          "text": "the PreToolUse hook's notes say, for each rule and risk, its fixed id (`itemId` in src/cli.mjs: `rule:<id>`, or `risk:<group>:<8 hex of the SHA-1 of its text>`, so an edited risk text is a new item) and what the edit about to be made does to it (`brief` with ids): touched, not touched or not judged, from `judge` (src/trigger.mjs) on the change `textChange` computes from the file on disk and the edit applied to it (`editTexts`: Edit, MultiEdit with each edit in turn, replace_all, Write). `textChange` is a Myers line diff in linear space (middle snake; a copy of each round's furthest points ran a 5000-line Write out of heap and the hook died with no answer) written out as -U0 hunks for parsePatch, so the hook judges an edit as `diff` judges a commit. It has a budget (`DIFF_WORK` steps and the hook's deadline): past it the change is `unplaced`, and `noteStates` makes each item it did not find touched say not judged, too much to place. A file a Bash command writes has no edit to compare (not judged: no edit), so the gate asks all of its items and says the edit tools would ask only what they touch (not for a command whose files are all `noEditTool` of shellWrites, those only rm, unlink, git rm, mv or git mv name (a move's destination too; not a list of files removed): no edit tool does that). A judge that throws makes every item say not judged: judging the edit failed, never no edit and never without notes. With --gate an item touched or not judged is asked until it has an answer (the risk on src/answers.mjs); one not touched is one line, not asked.",
-          "files": [
             "src/cli.mjs",
+            "src/repo.mjs",
+            "src/verify.mjs",
+            "src/notes.mjs",
+            "src/hook-state.mjs",
+            "src/hook-notes.mjs",
+            "src/hook-gate.mjs",
+            "src/hook-stop.mjs",
+            "src/install.mjs"
+          ]
+        },
+        {
+          "text": "hook state keys (src/hook-state.mjs): a file's absolute path (notes shown; checked at stop), `touched:<path>` (no time left to look it up: checked at the stop, looked up on the next call), `start:<root>` (the session's first call in that repository which wrote nothing readfirst can name: the Stop hook then also checks every changed file whose mtime is newer, so a file a script wrote is not skipped), `pending:<root>` and `notrun:<root>:<state>` (the stop blocked once for checks not run at this state of the files), and since 0.31.0 `call:<sig>` (every call the hook saw), `denied:<sig>` (the gate refused it) and `resent:<sig>:<time>` (the same call made again with nothing in between; `call:` and `denied:` hash what it changes too, `callBody`), and in the release after 0.31.0 `find:<repo>` and `findwords:<repo>:<words>` (a Bash call ran readfirst find there, and what it asked: the find-first gate's risk), `findat:<folder>:<words>` (one run in no repository: it opens nothing), `nofind:<sig>:<names>` (the gate refused new code no find asked about; a find after it lets the call through) and `nofindwrite:<sig>` (new code written without one; counted at the stop), and `shown:` and `read:` (the next risk), and `unknown:<hash>` (a Bash write shellWrites cannot place: refused once with --gate, let through when made again; `commandKey` hashes the command, its folder and that folder's repository; a key of the command alone, from before 2026-11-14, counts), `misread:<hash>` (a shell reader threw on it; also unknown) and `failed:<tool>:<error>` (the hook failed on a call and let it through; one key per kind of error, its quoted values and numbers left out), `ask:`, `answer:`, `unsure:`, `untrue:`, `head:`, `base:` (the risk on src/answers.mjs), `unasked:`, `refused:`, `redone:` (own risks). runStopHook skips every tagged key but start and touched: a new kind of key must go into its tag list, or it is read as a file path (harmless only while stopFor drops paths git does not list).",
+          "files": [
+            "src/hook-state.mjs",
+            "src/hook-stop.mjs"
+          ]
+        },
+        {
+          "text": "the PreToolUse hook's notes say, for each rule and risk, its fixed id (`itemId` in src/notes.mjs: `rule:<id>`, or `risk:<group>:<8 hex of the SHA-1 of its text>`, so an edited risk text is a new item) and what the edit about to be made does to it (`brief` with ids): touched, not touched or not judged, from `judge` (src/trigger.mjs) on the change `textChange` computes from the file on disk and the edit applied to it (`editTexts`: Edit, MultiEdit with each edit in turn, replace_all, Write). `textChange` is a Myers line diff in linear space (middle snake; a copy of each round's furthest points ran a 5000-line Write out of heap and the hook died with no answer) written out as -U0 hunks for parsePatch, so the hook judges an edit as `diff` judges a commit. It has a budget (`DIFF_WORK` steps and the hook's deadline): past it the change is `unplaced`, and `noteStates` makes each item it did not find touched say not judged, too much to place. A file a Bash command writes has no edit to compare (not judged: no edit), so the gate asks all of its items and says the edit tools would ask only what they touch (not for a command whose files are all `noEditTool` of shellWrites, those only rm, unlink, git rm, mv or git mv name (a move's destination too; not a list of files removed): no edit tool does that). A judge that throws makes every item say not judged: judging the edit failed, never no edit and never without notes. With --gate an item touched or not judged is asked until it has an answer (the risk on src/answers.mjs); one not touched is one line, not asked.",
+          "files": [
+            "src/notes.mjs",
+            "src/hook-gate.mjs",
             "src/trigger.mjs"
           ]
         },
         {
-          "text": "what the hook counts as read (src/cli.mjs, since 2026-11-13): `shown:<branch>:<path>` (the hook showed the file's notes on that branch) and `read:<branch>:<path>` (a Bash call ran `readfirst read` on the file there and its whole output came back: not to /dev/null, a file or a pipe, not cut by --limit; `bashReads` in src/bash-writes.mjs). Whether a file's notes are due, and whether --gate refuses, is read from these for the branch the repository is on now (`branchOf`; the commit when detached), never from the bare path alone: a mark left on another branch let an edit through without that branch's notes, and a CLI read was not counted at all, so a file read that way was refused the same. A `read:` mark counts from the next call on, and is kept only when its call is let through: the hook runs before the command, so in `readfirst read f; sed -i ... f` nobody has seen the notes when sed writes. A bare path with no `shown:` mark for it, from a state file an older readfirst wrote, still counts. A file let through by a `read:` mark that has no bare path yet is marked `touched:`, so the Stop hook still checks it. The reads are seen only in Bash calls the PreToolUse hook receives: a settings matcher without Bash sees none. A read is found by `readfirstRun`, the one reader of a readfirst command, which the hook install (`readfirstHookOf`) and the gate's answer and find readers (`readfirstAt`, `readfirstCommands`) share: its launchers and the values their options take, the program however named, versioned or pathed, its options, then the subcommand. Until 2026-11-15 each had a pattern of its own and each missed forms another knew (a version such as ^1.2, a Windows path, an option first, npm exec, bun x, npx -p). A -c string is read as commands of its own (three deep), a read in it not seen when the outer command sends its output away, and an answer in it none when the outer words take anything from a variable. A new reader of a readfirst command goes through it.",
+          "text": "what the hook counts as read (src/hook-notes.mjs, since 2026-11-13): `shown:<branch>:<path>` (the hook showed the file's notes on that branch) and `read:<branch>:<path>` (a Bash call ran `readfirst read` on the file there and its whole output came back: not to /dev/null, a file or a pipe, not cut by --limit; `bashReads` in src/bash-writes.mjs). Whether a file's notes are due, and whether --gate refuses, is read from these for the branch the repository is on now (`branchOf`; the commit when detached), never from the bare path alone: a mark left on another branch let an edit through without that branch's notes, and a CLI read was not counted at all, so a file read that way was refused the same. A `read:` mark counts from the next call on, and is kept only when its call is let through: the hook runs before the command, so in `readfirst read f; sed -i ... f` nobody has seen the notes when sed writes. A bare path with no `shown:` mark for it, from a state file an older readfirst wrote, still counts. A file let through by a `read:` mark that has no bare path yet is marked `touched:`, so the Stop hook still checks it. The reads are seen only in Bash calls the PreToolUse hook receives: a settings matcher without Bash sees none. A read is found by `readfirstRun`, the one reader of a readfirst command, which the hook install (`readfirstHookOf`) and the gate's answer and find readers (`readfirstAt`, `readfirstCommands`) share: its launchers and the values their options take, the program however named, versioned or pathed, its options, then the subcommand. Until 2026-11-15 each had a pattern of its own and each missed forms another knew (a version such as ^1.2, a Windows path, an option first, npm exec, bun x, npx -p). A -c string is read as commands of its own (three deep), a read in it not seen when the outer command sends its output away, and an answer in it none when the outer words take anything from a variable. A new reader of a readfirst command goes through it.",
           "files": [
-            "src/cli.mjs",
+            "src/hook-notes.mjs",
+            "src/install.mjs",
             "src/bash-writes.mjs"
           ]
         },
         {
           "text": "the PreToolUse hook gives every file a call writes its notes, each repository's lines once (a line for only some files names them) and every line, with nothing cut (0.27.1; before, the first 10 files and 12 lines a file, and files 11 and on were never checked at the stop). It has a budget (runHook's `budget`, 10 s of the 15 s Claude Code allows): files it had no time for are named in the notes, marked `touched:` for the Stop hook and looked up on the next call; with --gate the call is refused once, and made again at once (`resentNow`: the same call, its files and what it changes, nothing in between) it goes through with them named, however slow the lookup still is (until 2026-11-14 it was refused each time the lookup ran out of time again, with no end), and that retry is not counted as `resent:`. A file let through so and never looked up later (no bare path, `shown:` or `read:` mark) had its rules and risks asked nowhere: in a session the gate refused in (a `denied:` key), the stop names those not asked or answered, once per set (`unasked:<root>:<hash of the ids>`), and sends the agent to the notes, since an item never asked cannot be answered. Every refusal that says to make the same call again must let it through when made again as told, and a test in the tests group tries each. Speed comes from src/hook-cache.mjs, never from leaving files or lines out.",
           "files": [
-            "src/cli.mjs"
+            "src/hook-gate.mjs"
           ]
         },
         {
@@ -176,13 +207,13 @@
         {
           "text": "the Stop hook (`stopFor`) counts files the session committed (git log since its first mark) as edited, and since 0.27.1 also as changed when it checks the map's `requires` (change together): `committed` takes the mark's own second (git keeps whole seconds) so no committed file goes unchecked, `committedAfter` only later seconds so a commit from before the session never stands in for a partner the session left out. Before, a pair committed together in the session (package.json and server.json) was reported as left behind.",
           "files": [
-            "src/cli.mjs"
+            "src/hook-stop.mjs"
           ]
         },
         {
           "text": "init --agent, setup and hook --install (installHook, addAgentLine, setupAgents) add to files people edit by hand, often with comments (JSONC). A file that does not parse as plain JSON is never rewritten and never stops the rest: init goes on and prints what to add by hand (hookSnippet, `SNIPPETS` in src/agents.mjs). Until 0.26.4 (readfirst#130) init stopped at a .claude/settings.json with comments and wrote nothing after it. A new file that init or setup touches needs a test with a commented copy in the middle of the list. installHook knows its hook by the command's words (`readfirstHookOf`: readfirst run as `readfirstRun` reads it, with `hook` as its subcommand, also in a -c string; `--stop` makes it the Stop hook, which is no PreToolUse hook; until 2026-11-14 a pattern of spellings missed some and a second entry was added, and a reading that knew too few launchers missed hooks the pattern found, which its test lists), refuses a matcher that is no valid pattern rather than widen it, and adds every tool of `HOOK_TOOLS` to the matcher of a readfirst PreToolUse entry that does not cover it (an install from before the hook read Bash commands or, until 2026-11-14, notebook cell edits; the plugin's own hook file keeps its matcher, changed with the plugin version in a release's version PR; a todo test compares the two), and touches nothing else there, its command included: the old matcher is replaced in the file's own text when it is written there once, else the file is written out as JSON (test/install-matcher.test.mjs).",
           "files": [
-            "src/cli.mjs",
+            "src/install.mjs",
             "src/agents.mjs"
           ]
         },
@@ -195,13 +226,13 @@
         {
           "text": "changedFiles picks what verify, diff and the Stop hook compare against: the --base given (an unknown one is an error that names it, not 'the clone is shallow': until 0.26.4 a typo in --base sent people to fetch more history), else origin/main, main, origin/master, master. On the base branch itself with no origin/<base> (changed.here) the base is HEAD: onBaseItself says only uncommitted changes are counted, and with none it fails asking for --base. Until 0.26.4 (readfirst#130) verify said 'nothing to verify' there and passed with the committed changes unchecked. An empty set of changes must never read as a pass.",
           "files": [
-            "src/cli.mjs"
+            "src/repo.mjs"
           ]
         },
         {
           "text": "No hook may fail closed on its own trouble: a hook given arguments it does not know (an older readfirst under newer settings) answers with a systemMessage and exit 0 (letThrough in main; exit 2 refused every Edit and Bash call of a session until 0.26.4, readfirst#130), and hook --gate whose state cannot be saved (a full or read-only temp folder: addSeen throws) passes the notes as context instead of refusing (until 0.27.0, readfirst#133, every retry was refused again). Test with an unknown option and with an unwritable state folder.",
           "files": [
-            "src/cli.mjs"
+            "src/hook-state.mjs"
           ]
         },
         {
@@ -213,7 +244,7 @@
         {
           "text": "src/action.mjs imports edgesWith, repoFiles, readMapFile and readText from cli.mjs, so changing how files are listed, import edges are built or the map is read also changes the GitHub Action",
           "files": [
-            "src/cli.mjs",
+            "src/repo.mjs",
             "src/action.mjs"
           ]
         },
@@ -223,66 +254,78 @@
         {
           "text": "`runStopHook` appends one JSON line per stop to readfirst-acted.jsonl in the temp folder (fields session, at, shown, asked, acted, notActed, resent, and, in the release after 0.31.0, noFind, the count of `nofindwrite:` marks, and since 2026-11-13 misread, the count of `misread:` marks, and failed, the list of `failed:` marks without the tag, and since 2026-11-14 unsure, the count of answers left unsure, untrue, the count the stop found not borne out, items, `itemTally` per item id, and unchecked, the count of repositories the stop could not check), and `hookReport` reads those lines back, keeping the last line of each session and treating a missing field as 0. Renaming or dropping a field makes lines written by an older readfirst count as zeros in `hook --report`, with no error. `asked` and `notActed` come only from a `stopFor` that reaches its result, so a stop that ends earlier adds nothing to them.",
           "files": [
-            "src/cli.mjs"
+            "src/hook-stop.mjs"
           ]
         },
         {
           "text": "the gate asks for answers (src/answers.mjs, since 2026-11-14):`runHook` with --gate judges every Edit, Write, MultiEdit, NotebookEdit and Bash write, also of a file already shown (`notesFor` with gate: its notes are not shown again), and refuses while an item touched or not judged (`noteItems`) has no answer that holds (`answered`: the item touched by no names other than those it was asked by when answered, so a new name asks again; an item not judged is answered once a session). Notes with nothing to ask go through as context; a map that cannot be read says so in them. An answer is read only from `readfirst answer '<json>'` as the shell hands its argument over (`answerRuns`, through readfirstCommands and its `raw` word: $( ), a variable even one the command sets, a here-document or standard input is no answer; its output may be piped, refused until 2026-12-15), checked by `answersIn` (an id asked in this session, a kind, a because, a not-this whose symbols are among the names it was asked by, so none for an item not judged, as the refusal says beside each (`NOT_JUDGED_KINDS`); with 4 or more items asked, an answer that would leave over half of them with an unsure last answer is refused, counted by item; every answer stays in the state) and kept as the reads are: only when its call is let through, from the next call on, so an answer and a write in one command is refused for the write. A bad answer is refused and nothing of it is kept. State: `ask:<JSON [item, by]>` (the gate's; the stop's for a not-this not borne out) and `answer:<JSON [item, kind, covered, symbols, because]>`. An unsure answer with no later one of another kind blocks the stop once (`openUnsure`, `unsure:<hash of the ids>`) and is counted as `unsure` in the stop's line. An item asked and never answered on a file the session changed another way (the edit refused, a command wrote it) blocks the stop once (`unasked:`). The `readfirst answer` command only prints what it was given; it writes nothing.",
           "files": [
             "src/answers.mjs",
-            "src/cli.mjs"
+            "src/notes.mjs",
+            "src/hook-notes.mjs",
+            "src/hook-gate.mjs"
           ]
         },
         {
-          "text": "the Stop hook checks the gate's answers against the change (`stopFor` in src/cli.mjs, since 2026-11-14), by each item's last answer (`lastAnswers` in src/answers.mjs) for the items of the files it checks: a not-this whose item the session's diff touches by a name outside its symbols (judged again by `judge`, from the session's start, `head:` and `base:` (the next risk), to the working tree now; a state with none, a start no longer under HEAD (a branch switch or a rebase), a start only partly known, or a diff git cannot give compares no not-this and says which; files a move of HEAD the session did not commit brought (the HEAD reflog since the start, but for `commit:`, amend, initial) leave the diff and are named, else another's change refuses a right not-this; no reflog back to the start compares none; a start with no commit diffs from the empty tree git names, which differs in a SHA-256 repository), and a done whose item's checks (a rule's own, a risk's group's) did not all pass in this stop's run. A done on an item with no checks is not compared. The answers found are named and refuse the stop once for that set of items (`untrue:<root>:<hash of the ids>`), and the names the diff touches a not-this's item by are then asked (`ask:`, one more ask), so the gate takes a not-this naming them (since 2026-12-15); every stop keeps them in its line: `untrue` (the count) and `items` (`itemTally`: per item id, asked, each kind of answer, not borne out). `hook --report` adds `items` up over the sessions, most asked first, every item named; `audit` reads the same lines (ACTED_LOG, read and never written) and names the rules and risks of its map that 3 sessions or more answered and more than half of them last answered not-this (`wideItems`, by each session's `last` answer; a line without `last` counts any not-this; a session that gave no answer is not counted), as too wide. Before the start was kept, a commit made before the session counted against a not-this.",
+          "text": "the Stop hook checks the gate's answers against the change (`stopFor` in src/hook-stop.mjs, since 2026-11-14), by each item's last answer (`lastAnswers` in src/answers.mjs) for the items of the files it checks: a not-this whose item the session's diff touches by a name outside its symbols (judged again by `judge`, from the session's start, `head:` and `base:` (the next risk), to the working tree now; a state with none, a start no longer under HEAD (a branch switch or a rebase), a start only partly known, or a diff git cannot give compares no not-this and says which; files a move of HEAD the session did not commit brought (the HEAD reflog since the start, but for `commit:`, amend, initial) leave the diff and are named, else another's change refuses a right not-this; no reflog back to the start compares none; a start with no commit diffs from the empty tree git names, which differs in a SHA-256 repository), and a done whose item's checks (a rule's own, a risk's group's) did not all pass in this stop's run. A done on an item with no checks is not compared. The answers found are named and refuse the stop once for that set of items (`untrue:<root>:<hash of the ids>`), and the names the diff touches a not-this's item by are then asked (`ask:`, one more ask), so the gate takes a not-this naming them (since 2026-12-15); every stop keeps them in its line: `untrue` (the count) and `items` (`itemTally`: per item id, asked, each kind of answer, not borne out). `hook --report` adds `items` up over the sessions, most asked first, every item named; `audit` reads the same lines (ACTED_LOG, read and never written) and names the rules and risks of its map that 3 sessions or more answered and more than half of them last answered not-this (`wideItems`, by each session's `last` answer; a line without `last` counts any not-this; a session that gave no answer is not counted), as too wide. Before the start was kept, a commit made before the session counted against a not-this.",
           "files": [
-            "src/cli.mjs",
+            "src/hook-state.mjs",
+            "src/hook-stop.mjs",
             "src/answers.mjs",
             "src/audit.mjs"
           ]
         },
         {
-          "text": "`markHead` in runHook (src/cli.mjs) keeps where a session started in each repository, on its first call that wrote or could write there, before that call ran: `head:<sha>:<root>` (the commit, so the stop can tell the start is still under HEAD) and `base:<JSON [root, snapshot, untracked, count, why]>` (`baseOf`). The snapshot is `git stash create`: a commit of the tracked files as they were, which writes git objects nothing refers to (gc removes them) and no ref or stash entry (HEAD when nothing was changed; '' in a repository with no commit and nothing added; null when it failed, with `why`). stash create rewrites the index it reads even with GIT_OPTIONAL_LOCKS=0, so it runs on a copy of the index in the temp folder (GIT_INDEX_FILE); and the `git` helper sets GIT_OPTIONAL_LOCKS=0 for every call, so the hook's `git status` neither refreshes nor locks the user's index. A test checks the index's mtime after a first call. untracked lists the files git did not track then, which the stop does not count as the session's; past PRE_MAX (2,000) it is null and count says how many, and the stop compares no not-this there. readfirst keeps no copy of an untracked file, so one the session then changed, or added to git (the diff from the snapshot shows it as new from its first line), is left out of the diff and named at the stop as not compared. In a 7,102-file repository the copy, stash create and the untracked list add 40 to 66 ms to the first call. Until 2026-11-14 only the commit was kept, so changes uncommitted at the start and files untracked then counted as the session's.",
+          "text": "`markHead` in runHook (src/hook-state.mjs) keeps where a session started in each repository, on its first call that wrote or could write there, before that call ran: `head:<sha>:<root>` (the commit, so the stop can tell the start is still under HEAD) and `base:<JSON [root, snapshot, untracked, count, why]>` (`baseOf`). The snapshot is `git stash create`: a commit of the tracked files as they were, which writes git objects nothing refers to (gc removes them) and no ref or stash entry (HEAD when nothing was changed; '' in a repository with no commit and nothing added; null when it failed, with `why`). stash create rewrites the index it reads even with GIT_OPTIONAL_LOCKS=0, so it runs on a copy of the index in the temp folder (GIT_INDEX_FILE); and the `git` helper sets GIT_OPTIONAL_LOCKS=0 for every call, so the hook's `git status` neither refreshes nor locks the user's index. A test checks the index's mtime after a first call. untracked lists the files git did not track then, which the stop does not count as the session's; past PRE_MAX (2,000) it is null and count says how many, and the stop compares no not-this there. readfirst keeps no copy of an untracked file, so one the session then changed, or added to git (the diff from the snapshot shows it as new from its first line), is left out of the diff and named at the stop as not compared. In a 7,102-file repository the copy, stash create and the untracked list add 40 to 66 ms to the first call. Until 2026-11-14 only the commit was kept, so changes uncommitted at the start and files untracked then counted as the session's.",
           "files": [
-            "src/cli.mjs"
+            "src/repo.mjs",
+            "src/hook-state.mjs",
+            "src/hook-gate.mjs"
           ]
         },
         {
           "text": "a `stopFor` that throws (a broken .git/index makes its first `git status` fail, a git that is gone, a folder that is no longer a repository) no longer returns null: until 2026-11-14 that skipped every check the map lists and every answer comparison with no word, as if there were nothing to check. Its catch names the repository and the error, refuses the stop once per repository and kind of error (`unchecked:<root>:<hash>`, the error with quoted values and numbers left out, as for `failed:`; a state key the tag list in runStopHook skips) and says it again as a note on later stops. The session's line gains `unchecked`, the count of repositories not checked, and `hook --report` adds it up. A new early return in stopFor that means nothing could be checked must say so the same way. runStopHook does the same for a marked file whose repository git no longer finds (the hook marks only files inside one, so its .git or gitdir went away), naming the files with git's error; and changedFiles says a base branch whose ref file is there but names no readable commit is that, not 'no base branch'. git can be wrong with rc 0: the `git` helper throws when stderr has an error: or fatal: line (kept whole in `gitErrors`; errorText cuts neither them nor readfirst's own sentences, thrown with `ours`), and stopFor first checks the index against the hash at its end (git 2.43 reads a cut or flipped index without a word), and the one sharedindex.<hash> a split index names in its `link` extension (`sharedIndexOf` reads the entries to it; an index it cannot read is said, an old unused one is never checked) by its end and its name, and throws when a map in HEAD is missing from the working tree (a sparse checkout).",
           "files": [
-            "src/cli.mjs"
+            "src/repo.mjs",
+            "src/hook-state.mjs",
+            "src/hook-stop.mjs"
           ]
         },
         {
           "text": "the Stop hook lets a failure the owner knows and lets stand pass (since 2026-12-12; until then it refused every turn's stop: ledger stop-repeats-known-red): each failing check has an id, `red` and five digits (`redId`), from the repository's git common folder (`repoIdOf`, the same in every worktree), the command and the failing tests its whole output names (`failingTests`: TAP's `not ok` that is no TODO or SKIP, node's ✖, jest and vitest ✕ ×, pytest's FAILED, go's --- FAIL:, each without its time; when it names none, the status and exit, so a build that fails another way keeps its id). The refusal names each failure's id; the owner lets one pass by writing `allow:<id>` in a message of their own. `ownerAllows` reads the transcript the hook input names (transcript_path), and only entries Claude Code marks as the person's: a user entry with origin.kind human that is not isMeta (the hooks' feedback, which names the ids), isCompactSummary or isSidechain and holds no tool_result, or a queued_command attachment so marked. A task's notice (origin task-notification), another session's message (origin peer, isMeta), a slash command's output and any entry with no origin allow nothing; so does a transcript that cannot be read. An allowed failure is said in the pass line, kept in notActed with its id, and counts as passed for a done answer; another failure of the same check (a new failing test) has another id and is refused. A change to what failingTests reads or to what the id hashes changes the ids, and the owner's allows stop matching; reading an assistant entry or a tool's output as the owner's would let the agent allow its own failures. The transcript is a file the agent could write: nothing guards it (test/allow-red.test.mjs).",
           "files": [
-            "src/cli.mjs"
+            "src/verify.mjs",
+            "src/hook-state.mjs",
+            "src/hook-stop.mjs"
           ]
         },
         {
           "text": "runStopHook places a marked file by its nearest existing folder (rootOf), not by its own folder or the session's: a folder deleted inside a repository that is still there (rm -rf src) is a change of that repository and is checked when that repository tracks the file (its index or HEAD; a git that fails there is the lost case), while a path no repository holds or tracks any more (a worktree removed in the session, also one kept ignored inside another repository, or a nested repository) is refused once, each file then marked `gone:<path>`, which keeps it from being said again only while the path is still gone: a checkout made again at that path is checked as any (review of #247). A file whose own folder is there but whose repository git cannot find (a .git pointing at a gitdir that is gone) is still the lost case of the risk above, said on every stop. Until 2026-11-15 a missing folder was placed by the session's folder: a session started outside every repository was told on every turn it could not check 13 files of a removed worktree, and a deleted src folder in a live worktree went unchecked. Telling the two apart by whether the folder exists, not by whether git answers, keeps a broken repository from being dropped as gone (test/stop-gone-folders.test.mjs).",
           "files": [
-            "src/cli.mjs",
+            "src/repo.mjs",
+            "src/hook-stop.mjs",
             "test/stop-gone-folders.test.mjs"
           ]
         },
         {
           "text": "the find-first gate in `runHook` sees `readfirst find` only in a Bash call, read as the shell runs it (`findQueries`: every command of it, in a list, a pipeline or a for loop, through readfirstCommands (commandWords, with a -c string read as its own commands), readfirst run as `readfirstRun` reads it, by `readfirstAt` in src/answers.mjs; until 2026-11-14 a pattern read only the first find, and a loop's `$q` literally); any other way of running it (a shell alias, `node -e`, a script that wraps it) leaves no `find:` or `findwords:` mark, and the next edit that adds a function is refused as if find never ran. A word not written out, an option's value (`VALUES`) and a find that asks nothing ask nothing; a loop's variable stands for its values; a find counts in the folder its cd's and --root leave, nowhere when that is not known. The marks are keyed by the repository's git common folder (`repoIdOf`), so a find in one worktree counts in the others; the top level, the key until 2026-11-14, is still read. A find that did run opens the gate only for the new names it asked about (`findAsked`: a word of its query, options left out, meets a word of the name, by `words` and `meets` of src/find.mjs; a name whose words find drops all, such as make, counts when a query had that word as written, kept as `=make`), or, for names the gate already refused once, any find run after that refusal: one search at the start no longer covers every function written afterwards. What counts as new code is `newCode`, which applies the edit to the file as it is on disk and compares the names `definitions` (src/find.mjs) finds in the whole file before and after (for Write, the new content against the file as it is; an edit whose old text is not in the file adds nothing); a change to `definitions`, `words` or `meets` changes what the gate refuses. A find in a folder in no repository or with --root on another counts for nothing here, and the refusal names where it ran (`findsElsewhere`).",
           "files": [
-            "src/cli.mjs"
+            "src/hook-state.mjs",
+            "src/hook-gate.mjs"
           ]
         },
         {
-          "text": "the find-first gate asks only about names another file could use (`newCode` in src/cli.mjs): those `definitions` (src/find.mjs) marks `reusable` (the file's top level, an export, a member of a reusable class or exported object, read from declarations), and in a test file (`isTest`) only `exported` ones (an export, also by a later `export default`, `export =`, `module.exports =` (`laterExports`: the value read by one reader, a name or the names in the value places and the methods of an object or array, nested ones too, walked with a stack) or `export { X }`, a CommonJS export, Python's top level). Until 2026-11-14 a function's locals and a test's helpers were asked about. A language read by line patterns alone gives neither field, and all its names count.",
+          "text": "the find-first gate asks only about names another file could use (`newCode` in src/hook-gate.mjs): those `definitions` (src/find.mjs) marks `reusable` (the file's top level, an export, a member of a reusable class or exported object, read from declarations), and in a test file (`isTest`) only `exported` ones (an export, also by a later `export default`, `export =`, `module.exports =` (`laterExports`: the value read by one reader, a name or the names in the value places and the methods of an object or array, nested ones too, walked with a stack) or `export { X }`, a CommonJS export, Python's top level). Until 2026-11-14 a function's locals and a test's helpers were asked about. A language read by line patterns alone gives neither field, and all its names count.",
           "files": [
-            "src/cli.mjs",
+            "src/hook-gate.mjs",
             "src/find.mjs"
           ]
         },
         {
           "text": "the gate (`runHook` with --gate) sees one tool call at a time, never the other calls of the response it came in: an agent sends several, they run one after another, and when the gate refuses one, those before it have run and those after it are judged on their own, so a definition refused while the edits that use it went in leaves a file half changed (2026-11-14, three sessions). Every refusal opens by naming the call it refuses (`callWhat`: the tool, the files (`filesSaid`: with their checkout when it is not the session folder's, since another worktree's files have the same paths), an Edit by the first line of its old text; and the hook input's `tool_use_id`) and says the others were not refused by it (`BATCH_LINE`); an error read against the wrong call of a response sent that call twice. Each refusal is kept as `refused:<sig>:<JSON [call, files]>`; a later call let through that writes one of those files, by any tool (a Bash command by the files its write reader names), marks it `redone:<sig>`, so the change made again as a MultiEdit, a Write or a `sed -i` counts. The Stop hook names every refused call with no later `redone:`, once for that set (`refused:said:<hash>`), when the session changed files. The hook input has `transcript_path` and `tool_use_id`, from which the other calls of the response could be read; readfirst does not read it, so any later write of the same file counts as the change made again, whatever it changed.",
           "files": [
-            "src/cli.mjs"
+            "src/hook-state.mjs",
+            "src/hook-gate.mjs"
           ]
         },
         {
@@ -292,7 +335,7 @@
           ]
         },
         {
-          "text": "Bash commands that change files with no redirect (src/bash-writes.mjs): touch, rm, unlink, sort -o, git rm and git mv name their files (git rm --cached and a dry run name none), a copy or move into a folder (cp, mv, install, rsync, git mv with -t, several sources, a trailing / or a folder there; not with -T) the file that lands in it, not the folder, as a write no edit tool makes for mv and git mv (`takeAway`; until 2026-11-16 `cp a.js src/` over a file the map holds went through the gate), git apply and patch the files their patch names (`diffPaths`, which reads the `---`/`+++` lines and also the `diff --git` header of a rename-only patch; patch -o names its output file instead; a patch not read, or patch without -p, is not known; patch -d DIR (--directory DIR) puts the file, -o, -i and every name in the patch under DIR, and each -d, as each git -C, moves on from the one before (`foldDirs`), missed until 2026-11-15), npm version (package.json and the lock file) / pkg set package.json, and a git command that changes tracked files it does not name (merge, rebase, pull, a stash, reset --hard, clean -f, a checkout to another commit: `gitMoves`) or a package install is not known under its folder, and but for clean is shown without refusing (`moves`; `refuses` in src/cli.mjs: what a checkout, merge, reset or pull brings is committed code, whose checks are its commit's PR, and the Stop hook does not check it; a stash pop leaves the tree changed and is checked; an edit on top is asked about) (all missed until 2026-11-14).",
+          "text": "Bash commands that change files with no redirect (src/bash-writes.mjs): touch, rm, unlink, sort -o, git rm and git mv name their files (git rm --cached and a dry run name none), a copy or move into a folder (cp, mv, install, rsync, git mv with -t, several sources, a trailing / or a folder there; not with -T) the file that lands in it, not the folder, as a write no edit tool makes for mv and git mv (`takeAway`; until 2026-11-16 `cp a.js src/` over a file the map holds went through the gate), git apply and patch the files their patch names (`diffPaths`, which reads the `---`/`+++` lines and also the `diff --git` header of a rename-only patch; patch -o names its output file instead; a patch not read, or patch without -p, is not known; patch -d DIR (--directory DIR) puts the file, -o, -i and every name in the patch under DIR, and each -d, as each git -C, moves on from the one before (`foldDirs`), missed until 2026-11-15), npm version (package.json and the lock file) / pkg set package.json, and a git command that changes tracked files it does not name (merge, rebase, pull, a stash, reset --hard, clean -f, a checkout to another commit: `gitMoves`) or a package install is not known under its folder, and but for clean is shown without refusing (`moves`; `refuses` in src/hook-notes.mjs: what a checkout, merge, reset or pull brings is committed code, whose checks are its commit's PR, and the Stop hook does not check it; a stash pop leaves the tree changed and is checked; an edit on top is asked about) (all missed until 2026-11-14).",
           "files": [
             "src/bash-writes.mjs"
           ]
@@ -306,11 +349,13 @@
         {
           "text": "`filesSaid` names a file's checkout only when it is not `here`, the checkout the session's folder is in (`runHook` finds it once). `here` undefined (a caller that gives none: `callWhat` and `notesFor` default to it) names no checkout; `here` null (a session folder in no repository) names every one. A new caller of `callWhat` or `notesFor` must pass `here`, or another worktree's files read as this checkout's again: a copy into a scratch worktree was refused as 'writing src, test, src/cli.mjs' (2026-11-15). The notes header (`readfirst notes for <files> in <root>`) is said the same way.",
           "files": [
-            "src/cli.mjs"
+            "src/hook-state.mjs",
+            "src/hook-notes.mjs",
+            "src/hook-gate.mjs"
           ]
         },
         {
-          "text": "`addFound` (src/bash-writes.mjs, 2026-11-15) is how `writesOf` records a file in `noEditTool`: a removal or move (rm, unlink, git rm, mv, git mv through `takeAway`) goes in `gone`, any other write in `wrote`, and a file is a `noEditTool` only when it is in `gone` and not in `wrote`. `takeIn` does the same for the result of a `bash -c` string, a here-document or find's -exec command. A new write that adds to `found` directly, not through `add` or `takeIn`, is in neither set, so `rm a && cp b a` would still be told to use an edit tool or, the other way, a file only removed would not be: the gate's hint (`bashLine` in src/cli.mjs) is wrong either way. A new command that only removes or moves files goes through `takeAway`; mv's backup stays a write.",
+          "text": "`addFound` (src/bash-writes.mjs, 2026-11-15) is how `writesOf` records a file in `noEditTool`: a removal or move (rm, unlink, git rm, mv, git mv through `takeAway`) goes in `gone`, any other write in `wrote`, and a file is a `noEditTool` only when it is in `gone` and not in `wrote`. `takeIn` does the same for the result of a `bash -c` string, a here-document or find's -exec command. A new write that adds to `found` directly, not through `add` or `takeIn`, is in neither set, so `rm a && cp b a` would still be told to use an edit tool or, the other way, a file only removed would not be: the gate's hint (`bashLine` in src/hook-gate.mjs) is wrong either way. A new command that only removes or moves files goes through `takeAway`; mv's backup stays a write.",
           "files": [
             "src/bash-writes.mjs"
           ]
@@ -482,7 +527,15 @@
           "text": "labels are personal: they live in .readfirst/local/, which keepLocal adds to .git/info/exclude; reading labels from anywhere else, or writing them into the map, would hand one person's notes to the whole team",
           "files": [
             "src/labels.mjs",
-            "src/cli.mjs"
+            "src/cli.mjs",
+            "src/repo.mjs",
+            "src/verify.mjs",
+            "src/notes.mjs",
+            "src/hook-state.mjs",
+            "src/hook-notes.mjs",
+            "src/hook-gate.mjs",
+            "src/hook-stop.mjs",
+            "src/install.mjs"
           ]
         },
         {
@@ -504,7 +557,15 @@
           "files": [
             "src/map.mjs",
             "src/cli.mjs",
-            "src/action.mjs"
+            "src/action.mjs",
+            "src/repo.mjs",
+            "src/verify.mjs",
+            "src/notes.mjs",
+            "src/hook-state.mjs",
+            "src/hook-notes.mjs",
+            "src/hook-gate.mjs",
+            "src/hook-stop.mjs",
+            "src/install.mjs"
           ]
         },
         {
@@ -571,18 +632,18 @@
           ]
         },
         {
-          "text": "Every file readfirst writes in a user's checkout goes through a check that the real path stays inside the repository: mustBeInside (src/cli.mjs: init, fix, export --cursor, verify --record, view), outsideRepo (src/agents.mjs: setup, hook --install) or, for setup --git, the `ok` check in src/git-hooks.mjs, which resolves the real path of the hooks folder and of each hook file and allows only the repository and its git folder. A CLAUDE.md, .claude, .cursor or .github that is a symlink to a place outside would otherwise be written through, into the user's home or another project (setup until 0.26.4, readfirst#130; export, init, fix and view until 0.26.5, readfirst#132, security). A new write, or a new file setup or export touches, needs the same check and a test with a symlinked folder and a symlinked file.",
+          "text": "Every file readfirst writes in a user's checkout goes through a check that the real path stays inside the repository: mustBeInside (src/repo.mjs: init, fix, export --cursor, verify --record, view), outsideRepo (src/agents.mjs: setup, hook --install) or, for setup --git, the `ok` check in src/git-hooks.mjs, which resolves the real path of the hooks folder and of each hook file and allows only the repository and its git folder. A CLAUDE.md, .claude, .cursor or .github that is a symlink to a place outside would otherwise be written through, into the user's home or another project (setup until 0.26.4, readfirst#130; export, init, fix and view until 0.26.5, readfirst#132, security). A new write, or a new file setup or export touches, needs the same check and a test with a symlinked folder and a symlinked file.",
           "files": [
             "src/agents.mjs",
             "src/export.mjs",
-            "src/cli.mjs"
+            "src/repo.mjs"
           ]
         },
         {
-          "text": "JSON a user wrote (the map, package.json, tsconfig, .claude/settings.json, the event file) may start with a UTF-8 byte order mark that npm and editors accept and JSON.parse does not: until 0.26.4 (readfirst#130) such a map failed as 'not valid JSON'. Read user files through readText (src/cli.mjs) or unBom (src/map.mjs); a JSON.parse straight on readFileSync of a user file is the bug. A new file read needs a test with a BOM.",
+          "text": "JSON a user wrote (the map, package.json, tsconfig, .claude/settings.json, the event file) may start with a UTF-8 byte order mark that npm and editors accept and JSON.parse does not: until 0.26.4 (readfirst#130) such a map failed as 'not valid JSON'. Read user files through readText (src/repo.mjs) or unBom (src/map.mjs); a JSON.parse straight on readFileSync of a user file is the bug. A new file read needs a test with a BOM.",
           "files": [
             "src/map.mjs",
-            "src/cli.mjs",
+            "src/repo.mjs",
             "src/agents.mjs",
             "src/action.mjs",
             "src/labels.mjs",
@@ -612,7 +673,15 @@
             "src/audit.mjs",
             "src/view.mjs",
             "src/export.mjs",
-            "src/cli.mjs"
+            "src/cli.mjs",
+            "src/repo.mjs",
+            "src/verify.mjs",
+            "src/notes.mjs",
+            "src/hook-state.mjs",
+            "src/hook-notes.mjs",
+            "src/hook-gate.mjs",
+            "src/hook-stop.mjs",
+            "src/install.mjs"
           ]
         },
         {
@@ -639,7 +708,7 @@
           ]
         },
         {
-          "text": "src/verdict.mjs writes the verdict from the read list by template, in en or ko (VERDICT_TEXT): every count it gives must be of rows shown below it, and every line a reader must act on (blocked, to do) must come from a row, never from a guess. A new kind of row the verdict should count goes into sortRows or verdictLines and into every language of VERDICT_TEXT: a string in `en` alone would throw for `ko` at render time (t.x is not a function), and test/verdict.test.mjs fails on a language missing a key. The language is `diff --lang`, else the one verdict language among this clone's labels (diffLang in src/cli.mjs), else en; the Action reads the `language` input. An unknown code is said in the verdict and the job log, never silently English. Only the template is translated: the map's text is never machine-translated here (no-network-in-cli, no model)",
+          "text": "src/verdict.mjs writes the verdict from the read list by template, in en or ko (VERDICT_TEXT): every count it gives must be of rows shown below it, and every line a reader must act on (blocked, to do) must come from a row, never from a guess. A new kind of row the verdict should count goes into sortRows or verdictLines and into every language of VERDICT_TEXT: a string in `en` alone would throw for `ko` at render time (t.x is not a function), and test/verdict.test.mjs fails on a language missing a key. The language is `diff --lang`, else the one verdict language among this clone's labels (diffLang in src/notes.mjs), else en; the Action reads the `language` input. An unknown code is said in the verdict and the job log, never silently English. Only the template is translated: the map's text is never machine-translated here (no-network-in-cli, no model)",
           "files": [
             "src/verdict.mjs",
             "src/readlist.mjs",
@@ -659,7 +728,7 @@
           ]
         },
         {
-          "text": "src/code.mjs is the one reader of code (`lex`, `tokens`, `closeOf`, `declarations`, `scopeOf`, `scriptBlocks`): one pass over the characters with the state carried from line to line, then one walk over the tokens with the brackets that are open. Nothing in it matches a pattern against a single line. A shape it misreads becomes a snippet in test/code.test.mjs with a parser's answer first, and is then fixed in the walk or in its lists of tokens (`NEEDS_MORE`, `CONTINUES`, `TYPE_BEFORE`, `OBJECT_BEFORE`, `STATEMENT_HEADS`), never by a rule for that one line: rules per line are what it replaces. One misread now travels down the file (a string or bracket left open shifts everything after it), where a reader per line kept it on its line. Its known guesses are the todo tests in test/code.test.mjs (`await` at a line's end, a method named `catch` or `with` in an object, a callee that begins with a parenthesis). JSX is read in the files `lexLang` gives 'jsx' (not .ts, .mts, .cts): an element's text is a literal, so `/*`, `//`, quotes and brackets in it are text, and `jsxOpen` keeps a line break in a tag or children from ending the statement; a caller that lexes a file's lines itself uses `lexFile(lines, path)` (else JSX text is code again), which reads the file as plain JS if an element is left open at its end (a Flow `<T>(`). The trigger engine (src/trigger.mjs), `unseenIn` (src/readlist.mjs), `unusedCode` (src/audit.mjs), find's `definitions` and the find gate (`newCode` in src/cli.mjs) read through it; the shape patterns (src/shapes.mjs) read through it too, and src/scopes.mjs (`scopes`: the scopes, bindings and references of a JS/TS or Python file) walks its tokens (`tokens`, `bracketMatches`, `afterAngle`, `countStep`) and never reads the characters again. src/langs.mjs still blanks comments by regex (`noComments`, `blank`) for the languages the reader has no mode for. A second reader of strings, comments or brackets written beside it is how five of them came to exist.",
+          "text": "src/code.mjs is the one reader of code (`lex`, `tokens`, `closeOf`, `declarations`, `scopeOf`, `scriptBlocks`): one pass over the characters with the state carried from line to line, then one walk over the tokens with the brackets that are open. Nothing in it matches a pattern against one line. A shape it misreads becomes a snippet in test/code.test.mjs with a parser's answer first, and is then fixed in the walk or in its lists of tokens (`NEEDS_MORE`, `CONTINUES`, `TYPE_BEFORE`, `OBJECT_BEFORE`, `STATEMENT_HEADS`), never by a rule for that one line: rules per line are what it replaces. One misread now travels down the file (a string or bracket left open shifts everything after it), where a reader per line kept it on its line. Its known guesses are the todo tests in test/code.test.mjs (`await` at a line's end, a method named `catch` or `with` in an object, a callee that begins with a parenthesis). JSX is read in the files `lexLang` gives 'jsx' (not .ts, .mts, .cts): an element's text is a literal, so `/*`, `//`, quotes and brackets in it are text, and `jsxOpen` keeps a line break in a tag or children from ending the statement; a caller that lexes a file's lines itself uses `lexFile(lines, path)` (else JSX text is code again), which reads the file as plain JS if an element is left open at its end (a Flow `<T>(`). The trigger engine (src/trigger.mjs), `unseenIn` (src/readlist.mjs), `unusedCode` (src/audit.mjs), find's `definitions` and the find gate (`newCode`, src/hook-gate.mjs) read through it; the shape patterns (src/shapes.mjs) read through it too, and src/scopes.mjs (`scopes`: the scopes, bindings and references of a JS/TS or Python file) walks its tokens (`tokens`, `bracketMatches`, `afterAngle`, `countStep`) and never reads the characters again. src/langs.mjs still blanks comments by regex (`noComments`, `blank`) for the languages the reader has no mode for. A second reader of strings, comments or brackets written beside it is how five of them came to exist.",
           "files": [
             "src/code.mjs",
             "test/code.test.mjs",
@@ -668,7 +737,7 @@
             "src/readlist.mjs",
             "src/audit.mjs",
             "src/shapes.mjs",
-            "src/cli.mjs",
+            "src/hook-gate.mjs",
             "src/scopes.mjs"
           ]
         },
@@ -908,6 +977,14 @@
       "files": [
         "bin/**",
         "src/cli.mjs",
+        "src/repo.mjs",
+        "src/verify.mjs",
+        "src/notes.mjs",
+        "src/hook-state.mjs",
+        "src/hook-notes.mjs",
+        "src/hook-gate.mjs",
+        "src/hook-stop.mjs",
+        "src/install.mjs",
         "src/map.mjs",
         "src/imports.mjs",
         "src/langs.mjs",
@@ -959,7 +1036,15 @@
       "rule": "only `readfirst init`, `readfirst setup`, `readfirst fix`, `readfirst hook --install` and `readfirst view` write files in the checkout: init writes the map (never over an existing one without --force) and, with --agent, does what setup does, and with --ci .github/workflows/readfirst.yml (never over an existing one); setup --git adds one line to the pre-commit and pre-push hooks inside the repository or its git folder (src/git-hooks.mjs); setup adds the read-first line to agent notes files and readfirst's entry to the project's own agent configs (.claude/settings.json, .cursor/mcp.json, .vscode/mcp.json, .gemini/settings.json, .codex/config.toml, opencode.json), keeping what is there and never rewriting a file it cannot parse, and never writes outside the checkout (the user's home folder is printed, not written); fix writes only the map; hook --install writes only .claude/settings.json and keeps what is already there; view writes only under .readfirst/local/ (the page) and adds one line to this clone's .git/info/exclude, never anything git tracks; the plain `hook` writes only its state file and its cache (src/hook-cache.mjs) in the temp folder; `hook --stop` writes only a line in that state file (the checks it said did not run) and one line per stop in readfirst-acted.jsonl in the temp folder (step 4: asked, done, not done) and runs only the base branch's check commands, like verify; check, prompt (with or without --labels), read, diff, find, answer, audit, scan, pending and the mcp server never change the checkout; export --cursor writes and removes only .cursor/rules/readfirst-*.mdc; verify writes nothing itself except, with --record, .readfirst/held.json (which rules held, at which commit), and only runs the commands the map lists, which may write as they would when run by hand; the Action writes nothing in the checkout, and with auto-fix only commits the map that fix would write to the PR branch through the API",
       "why": "agents run read and diff freely before every change, and the hook runs before every edit, so it must not touch the working tree",
       "files": [
-        "src/cli.mjs"
+        "src/cli.mjs",
+        "src/repo.mjs",
+        "src/verify.mjs",
+        "src/notes.mjs",
+        "src/hook-state.mjs",
+        "src/hook-notes.mjs",
+        "src/hook-gate.mjs",
+        "src/hook-stop.mjs",
+        "src/install.mjs"
       ]
     },
     {
@@ -1147,9 +1232,9 @@
       "note": "Writes files"
     },
     {
-      "file": "src/cli.mjs",
+      "file": "src/repo.mjs",
       "symbol": "git",
-      "line": 160,
+      "line": 20,
       "labels": [
         "exec"
       ],
@@ -1160,9 +1245,9 @@
       "note": "Runs commands"
     },
     {
-      "file": "src/cli.mjs",
+      "file": "src/install.mjs",
       "symbol": "addLineTo",
-      "line": 233,
+      "line": 14,
       "labels": [
         "fs-write"
       ],
@@ -1173,9 +1258,9 @@
       "note": "Writes files"
     },
     {
-      "file": "src/cli.mjs",
+      "file": "src/verify.mjs",
       "symbol": "verifyChecks",
-      "line": 339,
+      "line": 28,
       "labels": [
         "secrets",
         "exec"
@@ -1187,9 +1272,9 @@
       "note": "Reads secrets or the environment, runs commands"
     },
     {
-      "file": "src/cli.mjs",
+      "file": "src/hook-state.mjs",
       "symbol": "markHead",
-      "line": 654,
+      "line": 171,
       "labels": [
         "fs-write",
         "exec"
@@ -1202,9 +1287,9 @@
       "note": "Writes files, runs commands"
     },
     {
-      "file": "src/cli.mjs",
+      "file": "src/hook-stop.mjs",
       "symbol": "stopFor",
-      "line": 1511,
+      "line": 297,
       "labels": [
         "exec",
         "crypto"
