@@ -179,3 +179,11 @@ test('the PR comment keeps risks that name a changed file open and folds the res
   // The command line and --json are unchanged: no fold, every risk under Watch out.
   assert.match(toMarkdown(list), /## Watch out\n\n- a\.js parses dates as UTC[^\n]*\n- the view has only en and ko/u);
 });
+
+test('the script runs when node is given its path with backslashes, as on a Windows runner', async () => {
+  const { calledAsScript } = await import('../src/action.mjs');
+  assert.equal(calledAsScript('/home/runner/work/_actions/jeonghun917/readfirst/v0/src/action.mjs'), true);
+  assert.equal(calledAsScript('D:\\a\\_actions\\jeonghun917\\readfirst\\v0\\src\\action.mjs'), true, 'compared with / alone, the Action ran nothing and exited 0');
+  assert.equal(calledAsScript('D:\\a\\repo\\test\\action.test.mjs'), false);
+  assert.equal(calledAsScript(undefined), false);
+});

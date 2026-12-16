@@ -351,7 +351,7 @@
           ]
         },
         {
-          "text": "the script runs only when argv[1] ends with '/src/action.mjs', and action.yml calls it by that path; moving or renaming the file makes the Action exit successfully without doing anything - src/action.mjs:234",
+          "text": "the script runs only when argv[1] ends with '/src/action.mjs' (`calledAsScript`, which reads a Windows runner's backslashes as slashes: compared as given, the Action ran nothing there and exited 0), and action.yml calls it by that path; moving or renaming the file makes the Action exit successfully without doing anything - src/action.mjs:236",
           "files": [
             "src/action.mjs",
             "action.yml"

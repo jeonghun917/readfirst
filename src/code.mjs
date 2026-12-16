@@ -13,6 +13,13 @@
 // expression; whether a `{` after something unusual opens a block or an object (a block taken for an object costs a
 // declaration not read, never a false one).
 
+// A name's characters as the languages read them, not ASCII's alone: `function 결제하기(금액)` was no declaration and
+// `café` was read as `caf` (\w). `#` starts a private name; a digit starts a number.
+const WORD_CHAR = /[\p{ID_Continue}$]/u;
+const WORD_START = /[\p{ID_Continue}$#]/u;
+// Whether the backslash at i is the last character of its line. Lines are split at \n, so a file with CRLF endings keeps
+// a \r after it: read as an escaped character, the string ended on that line and every declaration after it closed early.
+const lastOfLine = (text, i) => i === text.length - 1 || (i === text.length - 2 && text[i + 1] === '\r');
 const REGEX_KEYWORD = /(?:^|[^\w$.])(?:return|typeof|case|in|of|do|else|void|delete|throw|yield|await|instanceof|new)$/u;
 // Whether the code of a line so far ends in one of those words, from `tail`: the line's last 11 code characters up to
 // its last one that is not a space (the longest word, instanceof, and the character before it), which lex keeps as it
@@ -104,7 +111,7 @@ export function lex(lines, lang, state = null) {
         if (q) {
           // A backslash keeps the next character from ending the string, in a raw string too (`r'\''`); only a raw
           // f-string's `\{` still opens a placeholder.
-          if (c === '\\' && !(raw && fq && text[i + 1] === '{')) { carriesOn = i === text.length - 1; blank(Math.min(2, text.length - i), 'l'); continue; }
+          if (c === '\\' && !(raw && fq && text[i + 1] === '{')) { carriesOn = lastOfLine(text, i); blank(Math.min(2, text.length - i), 'l'); continue; }
           if (q.length === 3 ? text.startsWith(q, i) : c === q) { const n = q.length; q = null; fq = false; raw = false; if (fs.length) blank(n, 'l'); else keep(n, 'l'); continue; }
           // An f-string's `{` opens a placeholder (`{{` is a brace); its code is marked 'p', its `{` 'o' and `}` 'e'.
           if (fq && c === '{' && text[i + 1] !== '{') { fs = { q, raw, spec: false, depth: 0, up: fs, length: fs.length + 1 }; q = null; fq = false; raw = false; blank(1, 'o'); continue; }
@@ -167,7 +174,7 @@ export function lex(lines, lang, state = null) {
         else blank(1, 'l');
         continue;
       }
-      if (q) { if (c === '\\') { carriesOn = i === text.length - 1; blank(Math.min(2, text.length - i), 'l'); } else if (c === q) { q = null; last = 'x'; keep(1, 'l'); } else blank(1, 'l'); continue; }
+      if (q) { if (c === '\\') { carriesOn = lastOfLine(text, i); blank(Math.min(2, text.length - i), 'l'); } else if (c === q) { q = null; last = 'x'; keep(1, 'l'); } else blank(1, 'l'); continue; }
       const el = jsx;
       if (el && el.k !== 'expr') {
         // The element is done: what follows it is read as after a value.
@@ -244,7 +251,7 @@ export function tokens(rows, from = 0, to = rows.length, { placeholders = false 
           // placeholder's code is spaces in `code`).
           if (/\s/u.test(text[i])) { i++; continue; }
           let j = i + 1;
-          if (/[\w$#]/u.test(text[i])) { while (j < code.length && /[\w$]/u.test(text[j]) && mark[j] === 'p') j++; const v = text.slice(i, j); out.push({ k: /^\d/u.test(v) ? 'val' : 'word', v, ...at }); }
+          if (WORD_START.test(text[i])) { while (j < code.length && WORD_CHAR.test(text[j]) && mark[j] === 'p') j++; const v = text.slice(i, j); out.push({ k: /^\d/u.test(v) ? 'val' : 'word', v, ...at }); }
           else { const v = OPS.find((o) => text.startsWith(o, i) && [...o].every((_, d) => mark[i + d] === 'p')) ?? text[i]; out.push({ k: 'punct', v, ...at }); j = i + v.length; }
           i = j;
           continue;
@@ -278,7 +285,7 @@ export function tokens(rows, from = 0, to = rows.length, { placeholders = false 
       }
       carried = false;
       let v;
-      if (/[\w$#]/u.test(c)) { let j = i + 1; while (j < code.length && /[\w$]/u.test(code[j]) && mark[j] === 'c') j++; v = code.slice(i, j); out.push({ k: /^\d/u.test(v) ? 'val' : 'word', v, line: l + 1, endLine: l + 1, first }); i = j; }
+      if (WORD_START.test(c)) { let j = i + 1; while (j < code.length && WORD_CHAR.test(code[j]) && mark[j] === 'c') j++; v = code.slice(i, j); out.push({ k: /^\d/u.test(v) ? 'val' : 'word', v, line: l + 1, endLine: l + 1, first }); i = j; }
       else { v = OPS.find((o) => code.startsWith(o, i)) ?? c; out.push({ k: 'punct', v, line: l + 1, endLine: l + 1, first }); i += v.length; }
       first = false;
     }
@@ -723,8 +730,8 @@ function scanPy(rows, raw, wantParams = false) {
   for (let i = 0; i < rows.length; i++) {
     if (!starts[i]) continue;
     const code = rows[i].code;
-    const head = code.match(/^\s*(?:async\s+)?(def|class)\s+([A-Za-z_]\w*)/u);
-    const name = head ? null : indent(i) === 0 ? code.match(/^([A-Za-z_]\w*)\s*(?:=(?!=)|:\s*\S)/u) : null;
+    const head = code.match(/^\s*(?:async\s+)?(def|class)\s+([\p{ID_Start}_]\p{ID_Continue}*)/u);
+    const name = head ? null : indent(i) === 0 ? code.match(/^([\p{ID_Start}_]\p{ID_Continue}*)\s*(?:=(?!=)|:\s*\S)/u) : null;
     if (!head && !(name && !PY_KEYWORD.has(name[1]))) continue;
     // The logical line: the lines after it that are still inside its brackets, its string or a backslash join.
     let last = i;

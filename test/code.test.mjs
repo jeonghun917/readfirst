@@ -529,3 +529,22 @@ test('lex: linear time in the depth of templates and f-strings nested over lines
   const { done, said } = await timeShapes(STACK_SHAPES, new URL('../src/code.mjs', import.meta.url).href, 'lex', (fn, text) => fn(text.split('\n'), text.startsWith('x = f') ? 'py' : 'js'));
   assert.ok(linearIn(done, STACK_SHAPES), said);
 });
+
+// ---- Files as Windows and other alphabets write them (2026-12-16). The bounds are the parsers' for the same text with
+// \n endings: a line ending changes no declaration.
+const crlf = (lines) => lines.join('\r\n');
+test('declarations: a string carried over a line by a backslash ends where it does with CRLF endings too', () => {
+  const py = ['class A:', '    def f(self):', "        s = 'a\\", " b'", '        return s', '    def g(self):', '        return 1'];
+  assert.equal(bounds('a.py', L(...py)), 'A:1-7 f:2-5 g:6-7');
+  assert.equal(bounds('a.py', crlf(py)), 'A:1-7 f:2-5 g:6-7', 'the \\r after the backslash was read as the escaped character: f ended at line 3');
+  const js = ['function str() {', "  const s = 'a\\", " b';", '  return s;', '}', 'function next() {}'];
+  assert.equal(bounds('a.js', L(...js)), 'str:1-5 next:6-6');
+  assert.equal(bounds('a.js', crlf(js)), 'str:1-5 next:6-6');
+});
+
+test('declarations: a name in another alphabet is a name, whole', () => {
+  assert.equal(bounds('a.js', L('function 결제하기(금액) {', '  return 금액;', '}', 'function pay(a) {', '  return a;', '}')), '결제하기:1-3 pay:4-6');
+  assert.equal(bounds('a.ts', L('const café = () => 1;', 'class Ünï {}')), 'café:1-1 Ünï:2-2', '`café` was read as `caf`');
+  assert.equal(bounds('a.py', L('class 주문:', '    def 결제(self, 금액):', '        return 금액', '합계 = 1')), '주문:1-3 결제:2-3 합계:4-4');
+  assert.deepEqual(tokens(lex(['const 합계 = 금액 + tax1;'], 'js')).filter((t) => t.k === 'word').map((t) => t.v), ['const', '합계', '금액', 'tax1']);
+});

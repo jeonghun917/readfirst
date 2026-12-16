@@ -231,6 +231,9 @@ async function commitFix({ fetchImpl, env, repo, pr, raw, fixed, settled, log })
   }
 }
 
-if (process.argv[1]?.endsWith('/src/action.mjs')) {
+// The path as node was given it: on a Windows runner it has backslashes, and compared as it was the script ran nothing
+// and exited 0, a green check on a map nobody read.
+export const calledAsScript = (path) => Boolean(path?.replace(/\\/gu, '/').endsWith('/src/action.mjs'));
+if (calledAsScript(process.argv[1])) {
   runAction().then((r) => { process.exitCode = r.ok ? 0 : 1; }, (e) => { process.stderr.write(`::error::readfirst: ${e.message}\n`); process.exitCode = 1; });
 }
