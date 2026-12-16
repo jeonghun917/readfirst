@@ -718,17 +718,11 @@ function exprReader(F, L) {
   // sides). Opaque, as before: `yield a or b` (it yields the fallback), `??` mixed with `||` (no valid script), a side
   // left empty.
   const fallback = (u) => L.or(u) || (L.nullishOp !== null && isPunct(u, L.nullishOp));
-  const lambdaAt = (j) => L.fn === 'lambda' && isWord(toks[j], 'lambda');
   const either = (a, b) => {
     if (word(a, 'yield')) return null;
-    const parts = [];
-    for (let start = a; ;) {
-      if (parts.length && lambdaAt(start)) { parts.push([start, b]); break; }
-      const j = firstAt(T, start, b, fallback);
-      parts.push([start, j]);
-      if (j >= b) break;
-      start = j + 1;
-    }
+    const split = splitAt(T, a, b, fallback);
+    const lam = L.fn === 'lambda' ? split.findIndex(([x], i) => i > 0 && F.lambdaAt.has(x)) : -1;
+    const parts = lam < 0 ? split : [...split.slice(0, lam), [split[lam][0], b]];
     if (parts.length < 2) return null;
     const marks = new Set(parts.slice(0, -1).map(([, j]) => toks[j].v));
     if (marks.size > 1 || parts.some(([x, y]) => x >= y)) return opaque(a, b);
