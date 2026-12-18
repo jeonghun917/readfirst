@@ -48,7 +48,10 @@ test('find puts the function whose name is the words asked first, code before te
   assert.equal(r.code[0].group, 'payments');
   const names = r.code.map((h) => h.name ?? h.file);
   assert.ok(names.indexOf('testRetryPaymentTwice') > names.indexOf('src/payments/retry.js'), 'a test comes after code that matches as many words');
-  assert.ok(!names.includes('sendRetryEmail'), 'one word of two is dropped while others match both');
+  // One word of two, in the name itself, is listed, below what matches both (until 2026-12-18 it was dropped, and so
+  // was `create_thumbnail` for "thumbnail for an image"). One word in a comment or a path alone still is not.
+  assert.ok(names.includes('sendRetryEmail') && names.indexOf('sendRetryEmail') > names.indexOf('src/payments/retry.js'), 'one word of two in the name is listed after what matches both');
+  assert.ok(!names.includes('chargeCard') && !names.includes('backoff'), 'one word of two in the path alone is dropped while others match both');
   assert.deepEqual(r.map.map((h) => h.id ?? h.group).sort(), ['idempotent-retry', 'payments', 'payments']);
   assert.deepEqual(r.notSearched, ['swift']);
   const text = findText(r);
