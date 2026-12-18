@@ -95,7 +95,9 @@ test('find reaches a module through the comment its file opens with, once for th
     'src/shapes.mjs': L('// Counts brackets.', 'export function depthChange(line) {', '  return 0;', '}', '// Skips strings on one line.', 'export function skipStrings(line) {', '  return line;', '}'),
   };
   const r = find({ query: 'strings templates comments across lines', files: Object.keys(files), read: (p) => files[p] ?? null });
-  assert.deepEqual(r.code.map((h) => h.name ?? h.file), ['src/lex.mjs', 'skipStrings']);
+  // `blockLines` is listed for the one word in its own name ("lines"), last; not for the file's comment.
+  assert.deepEqual(r.code.map((h) => h.name ?? h.file), ['src/lex.mjs', 'skipStrings', 'blockLines']);
+  assert.equal(r.code[2].inComment, undefined, 'the header is the file\'s, not each function\'s');
   assert.deepEqual(r.code[0].inComment, ['string', 'template', 'comment', 'across', 'line'].filter((w) => r.words.includes(w)), 'said as found in its comment');
   // "where" asks, it does not describe: it is not a word to match (it met `where` clauses and "nowhere" in comments).
   assert.deepEqual(find({ query: 'where the strings are', files: Object.keys(files), read: (p) => files[p] ?? null }).words, ['string']);

@@ -301,15 +301,25 @@ export function find({ query, files, imports = [], read = () => null, map = null
     const matched = [...inName, ...inDoc, ...inValues, ...inPath];
     // A name made only of the words asked for ("retryPayment" for "payment retry") is the closest match.
     const exact = it.words.length && it.words.every((w) => asked.some((q) => meets(q, w)));
-    const score = inName.reduce((s, q) => s + weight(q), 0) + inPath.reduce((s, q) => s + weight(q) / 2, 0) + [...inDoc, ...inValues].reduce((s, q) => s + weight(q) * 0.6, 0) + (exact ? 0.5 : 0);
-    scored.push({ it, matched, exact, score, inDoc, inValues });
+    // Where a word is found says how much it counts: in the name in full, in the comment at 0.6, in the path at half,
+    // among the names a list holds at 0.3 (a list of two hundred field names holds every word of most queries). A
+    // test and a file as a whole count for less than the code that does the thing: a test at half, a file at 0.7.
+    const sum = (qs, by) => qs.reduce((s, q) => s + weight(q) * by, 0);
+    const score = (sum(inName, 1) + sum(inPath, 0.5) + sum(inDoc, 0.6) + sum(inValues, 0.3) + (exact ? 0.5 : 0)) * (it.test ? 0.5 : 1) * (it.kind === 'file' ? 0.7 : 1);
+    scored.push({ it, matched, exact, score, inDoc, inValues, named: inName.length > 0 });
   }
-  // Most words matched first, then code before tests and code being replaced, then rarer words, then the most used.
-  const order = (a, b) => b.matched.length - a.matched.length || Number(Boolean(a.it.test)) - Number(Boolean(b.it.test)) || Number(Boolean(replaced(a.it.file))) - Number(Boolean(replaced(b.it.file))) || b.score - a.score || (users.get(b.it.file) ?? 0) - (users.get(a.it.file) ?? 0) || String(a.it.file ?? a.it.id).localeCompare(String(b.it.file ?? b.it.id));
-  // With several words asked, a hit on only one of them is listed only when nothing matches more.
+  // Code being replaced last; then by weight (the rarer the words and the nearer the name, the more), then the most
+  // used. Until 2026-12-18 the number of words matched came first, wherever they were found: a list holding all four
+  // words of a query stood above the function named by three of them, and the tests of a function above its
+  // neighbours. Measured on 240 functions of six repositories, each asked for by a phrase written without its name
+  // (readfirst-cloud eval/find-accuracy-2026-12-18.md): the function was first for 77 before and 100 after, and among
+  // the fifteen shown for 171 and 186.
+  const order = (a, b) => Number(Boolean(replaced(a.it.file))) - Number(Boolean(replaced(b.it.file))) || b.score - a.score || (users.get(b.it.file) ?? 0) - (users.get(a.it.file) ?? 0) || String(a.it.file ?? a.it.id).localeCompare(String(b.it.file ?? b.it.id));
+  // With several words asked, a hit on only one of them is listed only when nothing matches more, unless the word is
+  // in the name itself: `create_thumbnail` is what "thumbnail for an image" asks for, whatever else holds both words.
   const best = Math.max(0, ...scored.map((s) => s.matched.length));
   const keep = (s) => asked.length < 2 || s.matched.length >= Math.min(best, 2);
-  const codeHits = scored.filter((s) => !['group', 'rule', 'risk'].includes(s.it.kind) && keep(s)).sort(order);
+  const codeHits = scored.filter((s) => !['group', 'rule', 'risk'].includes(s.it.kind) && (keep(s) || s.named)).sort(order);
   const mapHits = scored.filter((s) => ['group', 'rule', 'risk'].includes(s.it.kind) && keep(s)).sort(order);
   const other = new Set(files.filter((f) => OTHER_CODE.test(f) && !ignored(f)).map((f) => f.split('.').pop().toLowerCase()));
   return {
