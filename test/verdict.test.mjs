@@ -145,13 +145,10 @@ test('the Action writes the verdict in the `language` input, first, and says whe
   assert.match(broken, /## readfirst\n\n\*\*Blocked\*\*: 1 thing to fix[^\n]*\n[\s\S]*> \[!WARNING\]/u, 'the verdict is above the map\'s problems');
 });
 
-test('diff takes --lang, else the one language of this clone\'s labels, else English', () => {
-  assert.equal(diffLang('ko', () => []), 'ko');
-  assert.equal(diffLang(undefined, () => ['ko']), 'ko');
-  assert.equal(diffLang(undefined, () => ['ko', 'en']), 'ko', 'English labels say nothing about the verdict');
-  assert.equal(diffLang(undefined, () => ['ko', 'ja']), 'ko', 'a language without verdict words does not count');
-  assert.equal(diffLang(undefined, () => []), 'en');
-  assert.throws(() => diffLang('korean!', () => []), /--lang needs a language code/u);
+test('diff takes --lang, else English; labels left in a clone say nothing', () => {
+  assert.equal(diffLang('ko'), 'ko');
+  assert.equal(diffLang(undefined), 'en');
+  assert.throws(() => diffLang('korean!'), /--lang needs a language code/u);
   const { root, git } = repo({ 'src/pay.js': PAY, '.readfirst/map.json': JSON.stringify(MAP) });
   git('checkout', '-q', '-b', 'work');
   writeFileSync(join(root, 'src/pay.js'), PAY.replace('return amount;', 'return Math.round(amount);'));
@@ -162,7 +159,7 @@ test('diff takes --lang, else the one language of this clone\'s labels, else Eng
   writeFileSync(join(root, '.readfirst/local/labels/ko.json'), JSON.stringify({ format: 'readfirst/labels@1', lang: 'ko', text: {} }));
   let fromLabels = '';
   main(['--root', root, 'diff', '--base', 'main'], { out: (s) => { fromLabels += s; }, err: () => {} });
-  assert.match(fromLabels, /\*\*할 일 2개\*\*/u);
+  assert.match(fromLabels, /\*\*2 things to do\*\*/u, 'until 2026-12-19 the labels\' language was the verdict\'s');
   let json = '';
   main(['--root', root, 'diff', '--base', 'main', '--json', '--lang', 'ko'], { out: (s) => { json += s; }, err: () => {} });
   assert.equal(JSON.parse(json).format, 'readfirst/read-list@1', '--json is the read list, unchanged');

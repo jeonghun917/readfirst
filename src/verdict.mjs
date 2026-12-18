@@ -3,9 +3,9 @@
 // before the items themselves. It is templated from the read list, never written by a model. It counts and names; it
 // never stands in for an item: everything it counts is shown below it, in full or folded, whole.
 //
-// The language is an Action input (`language`) or `diff --lang`, else the one language of this clone's personal labels
-// (`prompt --labels ko`). Only the verdict's own words are translated: the map's rules and risks stay as the map says
-// them. A language with no strings here is said in the verdict, in English, never dropped without a word.
+// The language is an Action input (`language`) or `diff --lang`, else English. Only the verdict's own words are
+// translated: the map's rules and risks stay as the map says them. A language with no strings here is said in the
+// verdict, in English, never dropped without a word.
 
 export const VERDICT_LANGS = ['en', 'ko'];
 

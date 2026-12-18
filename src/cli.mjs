@@ -3,7 +3,6 @@
 //   readfirst setup [--for a,b]    wire the agents this repository uses: the agent-notes line, the Claude Code hook, MCP configs
 //   readfirst setup --git          add `readfirst check` to the pre-commit hook and `readfirst verify` to pre-push
 //   readfirst prompt               the brief for a coding agent to fill in titles, checks, risks and rules
-//   readfirst prompt --labels <lang>  the brief for personal labels (a translation and plain notes) for the view
 //   readfirst check                the map covers every tracked file and is well formed
 //   readfirst fix                  place new files and drop patterns for deleted ones, move evidence lines git traces
 //   readfirst export --cursor      the map as Cursor rules (.cursor/rules/readfirst-<group>.mdc); --check: fail if stale
@@ -21,10 +20,9 @@
 //                                  (--install --verify also adds a Stop hook, `hook --stop`, that runs verify before Claude Code finishes)
 //   readfirst mcp                  an MCP server on stdio: read_list, changed_read_list and check_map as tools for any agent
 //   readfirst pending              map edits waiting on an unmerged upkeep branch (from local refs, as of the last fetch)
-//   readfirst view [--out <file>]  the map as a city in one HTML page (default .readfirst/local/view.html)
 // Options: --root <dir> (default: the current git repository), --json, --limit <n>, --version; --name=value works too.
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
-import { basename, isAbsolute, join, relative, resolve } from 'node:path';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 import { importEdges } from './imports.mjs';
 import { scan, scanTextReport } from './scan.mjs';
 import { MAP_PATH, draftChecks, draftMap, fixMap, mapProblems, migrateMap, settleMap, unshownRisks } from './map.mjs';
@@ -40,10 +38,7 @@ import { outsideRepo } from './agents.mjs';
 import { gitHooksReport, setupGitHooks } from './git-hooks.mjs';
 import { evidenceDrift, judge, moveEvidence, parseGitDiff } from './trigger.mjs';
 import { HELD_PATH, heldInRun, parseHeld, recordHeld } from './held.mjs';
-import { keepLocal, labelsBrief, LOCAL_DIR, readLabels } from './labels.mjs';
-import { viewData } from './view.mjs';
 import { mcpHandler, serveMcp } from './mcp.mjs';
-import { cityData, viewHtmlCity } from './view-city.mjs';
 import { emptyList, readList, toMarkdown } from './readlist.mjs';
 import { brokeBefore, readScarLog } from './history.mjs';
 import { asWritten, changedFiles, edgesWith, git, loadMap, loadMapLenient, mustBeInside, onBaseItself, readMapFile, readText, repoFiles, VERSION } from './repo.mjs';
@@ -86,10 +81,8 @@ const HELP = `readfirst — what to read and check before changing a file
   readfirst hook [--install]     Claude Code hook: the read list before each edit (--install adds it to .claude/settings.json;
                                  --install --verify also runs the checks for edited files before Claude Code finishes;
                                  --report: what each session was asked and did, from the Stop hook's lines)
-  readfirst view [--out <file>]  the map as a city in one HTML page
   readfirst mcp                  MCP server on stdio for Cursor, Codex, Windsurf and other agents
   readfirst pending              map edits waiting on an unmerged upkeep branch (local refs, as of the last fetch)
-  readfirst prompt --labels <lang>  brief for your agent to write personal labels for the view (e.g. ko, en)
 
 Options: --root <dir>, --json, --limit <n>, --timeout <s> (verify, per check; default 900; hook --stop: default 600), --force (init: replace the map),
          --version; an option's value can also follow an = (--base=main),
@@ -109,8 +102,7 @@ const COMMAND_OPTIONS = {
   mcp: [],
   answer: [],
   init: ['force', 'agent', 'for', 'ci'],
-  prompt: ['labels'],
-  view: ['out'],
+  prompt: [],
   pending: ['json'],
   check: ['strict', 'json'],
   setup: ['git', 'for'],
@@ -261,26 +253,7 @@ export function main(argv, io = { out: (s) => process.stdout.write(s), err: (s) 
   }
   if (cmd === 'prompt') {
     const map = loadMap(root, files);
-    if (args.labels) {
-      if (!/^[a-z]{2,3}(-[A-Za-z0-9]+)?$/u.test(args.labels)) throw new Error('--labels needs a language code, e.g. ko or en');
-      io.out(labelsBrief(map, args.labels));
-      return 0;
-    }
     io.out(agentBrief(map));
-    return 0;
-  }
-  if (cmd === 'view') {
-    const map = loadMapLenient(root, files, io);
-    const imports = importEdges(files, readText(root));
-    keepLocal(root);
-    const out = args.out ? (isAbsolute(args.out) ? args.out : join(process.cwd(), args.out)) : join(root, LOCAL_DIR, 'view.html');
-    const labels = readLabels(root, io.err);
-    if (!args.out) mustBeInside(root, `${LOCAL_DIR}/view.html`); // --out is where the person asked for it
-    mkdirSync(join(out, '..'), { recursive: true });
-    writeFileSync(out, viewHtmlCity(cityData(viewData({ map, files, imports, name: basename(root) }), imports, labels)));
-    const langs = Object.keys(labels);
-    io.out(`wrote ${relative(process.cwd(), out) || out}${langs.length ? ` with labels: ${langs.join(', ')}` : ''}. Open it in a browser (it loads three.js from a CDN).\n`);
-    if (!langs.length) io.out('Tip: `readfirst prompt --labels ko` (or en) gives your agent a brief for a translation and plain notes, seen only on this machine.\n');
     return 0;
   }
   if (cmd === 'pending') {
@@ -484,8 +457,8 @@ export function main(argv, io = { out: (s) => process.stdout.write(s), err: (s) 
     const imports = edgesWith(files, targets, readText(root));
     const list = readList({ map, files, imports, targets, commit, limit, read: readText(root), held: parseHeld(readText(root)(HELD_PATH)), broke, before: map && asWritten.get(map) });
     if (changes) judge(list, { changes, read: readText(root), files, imports });
-    // diff opens with the verdict (src/verdict.mjs) in --lang, else the one language of this clone's labels, else English.
-    const verdict = changes ? { lang: diffLang(args.lang, () => Object.keys(readLabels(root, io.err))), where: 'diff' } : null;
+    // diff opens with the verdict (src/verdict.mjs) in --lang, else English.
+    const verdict = changes ? { lang: diffLang(args.lang), where: 'diff' } : null;
     io.out(args.json ? `${JSON.stringify(list, null, 2)}\n` : `${toMarkdown(list, { verdict })}\n`);
     return 0;
   }

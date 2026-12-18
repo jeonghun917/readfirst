@@ -1,17 +1,12 @@
 // The notes of a read list as the hook shows them: one id per item, what state each is in, the brief form.
 import { createHash } from 'node:crypto';
-import { VERDICT_LANGS } from './verdict.mjs';
-
 
 // The language of diff's verdict: --lang (a language code; one readfirst has no words for is said in the verdict), else
-// the one language of this clone's personal labels (`prompt --labels ko`) that the verdict has words for, else English.
-export function diffLang(asked, labelLangs) {
-  if (asked !== undefined) {
-    if (!/^[a-z]{2,3}(-[A-Za-z0-9]+)?$/u.test(String(asked))) throw new Error('--lang needs a language code, e.g. ko or en');
-    return asked;
-  }
-  const known = [...new Set(labelLangs().map((l) => String(l).toLowerCase().split(/[-_]/u)[0]))].filter((l) => VERDICT_LANGS.includes(l) && l !== 'en');
-  return known.length === 1 ? known[0] : 'en';
+// English. Until 2026-12-19 the one language of the clone's personal labels came between the two; the labels are gone.
+export function diffLang(asked) {
+  if (asked === undefined) return 'en';
+  if (!/^[a-z]{2,3}(-[A-Za-z0-9]+)?$/u.test(String(asked))) throw new Error('--lang needs a language code, e.g. ko or en');
+  return asked;
 }
 
 // The read list as factual lines for an agent's context, in the PR comment's order (src/verdict.mjs): what to do first

@@ -88,7 +88,6 @@ test('export --cursor, init, fix and view write nothing through a symlink that l
   assert.equal(existsSync(join(out2, 'map.json')), false);
   writeFileSync(join(out2, 'map.json'), MAP([]).replace('"src/**", ', '"src/**", "gone/**", '));
   assert.match(run(b.root, 'fix').err, /leads outside the repository/u);
-  assert.match(run(b.root, 'view').err, /\.readfirst\/local\/view\.html leads outside the repository/u);
 });
 
 test('the Action posts its own comment when another user posted one that starts with its marker', async () => {
