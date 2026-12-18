@@ -1242,44 +1242,16 @@
       "note": "Writes files"
     },
     {
-      "file": "src/repo.mjs",
-      "symbol": "git",
-      "line": 20,
-      "labels": [
-        "exec"
-      ],
-      "rules": [
-        "no-network-in-cli",
-        "only-init-and-fix-write"
-      ],
-      "note": "Runs commands"
-    },
-    {
-      "file": "src/install.mjs",
-      "symbol": "addLineTo",
-      "line": 14,
+      "file": "src/git-hooks.mjs",
+      "symbol": "setupGitHooks",
+      "line": 33,
       "labels": [
         "fs-write"
       ],
       "rules": [
-        "only-init-and-fix-write",
         "no-silent-cut"
       ],
-      "note": "Writes files"
-    },
-    {
-      "file": "src/verify.mjs",
-      "symbol": "verifyChecks",
-      "line": 28,
-      "labels": [
-        "secrets",
-        "exec"
-      ],
-      "rules": [
-        "no-network-in-cli",
-        "only-init-and-fix-write"
-      ],
-      "note": "Reads secrets or the environment, runs commands"
+      "note": "Writes files; called from 1 other file read"
     },
     {
       "file": "src/hook-state.mjs",
@@ -1312,16 +1284,42 @@
       "note": "Runs commands, hashes, signs or encrypts"
     },
     {
-      "file": "src/git-hooks.mjs",
-      "symbol": "setupGitHooks",
-      "line": 33,
+      "file": "src/install.mjs",
+      "symbol": "addLineTo",
+      "line": 14,
       "labels": [
         "fs-write"
       ],
       "rules": [
+        "only-init-and-fix-write",
         "no-silent-cut"
       ],
-      "note": "Writes files; called from 1 other file read"
+      "note": "Writes files"
+    },
+    {
+      "file": "src/repo.mjs",
+      "symbol": "git",
+      "line": 20,
+      "labels": [
+        "exec"
+      ],
+      "rules": [
+        "no-network-in-cli",
+        "only-init-and-fix-write"
+      ],
+      "note": "Runs commands"
+    },
+    {
+      "file": "src/scan.mjs",
+      "symbol": "scanText",
+      "line": 13,
+      "labels": [
+        "limits"
+      ],
+      "rules": [
+        "no-silent-cut"
+      ],
+      "note": "Enforces a size or rate limit"
     },
     {
       "file": "src/scopes.mjs",
@@ -1370,6 +1368,20 @@
         "no-silent-cut"
       ],
       "note": "Hashes, signs or encrypts"
+    },
+    {
+      "file": "src/verify.mjs",
+      "symbol": "verifyChecks",
+      "line": 28,
+      "labels": [
+        "secrets",
+        "exec"
+      ],
+      "rules": [
+        "no-network-in-cli",
+        "only-init-and-fix-write"
+      ],
+      "note": "Reads secrets or the environment, runs commands"
     }
   ]
 }
