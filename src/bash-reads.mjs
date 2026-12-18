@@ -16,7 +16,7 @@ import { copyVars, definition, eachCommand, follow } from './bash-commands.mjs';
 // start where the cds before it moved to, or at --root when it is given, as `readfirst read` resolves them.
 // readfirst's options that take a value: the one list, for parse() in src/cli.mjs and every reader of a readfirst
 // command here (until 2026-11-15 the two kept a copy each).
-export const VALUES = new Set(['root', 'limit', 'timeout', 'base', 'out', 'for', 'labels', 'lang']);
+export const VALUES = new Set(['root', 'limit', 'timeout', 'base', 'for', 'lang']);
 // Where one command's words run readfirst, for every reader of a readfirst command (bashReads, answerRuns and
 // findQueries through readfirstAt, readfirstHookOf; until 2026-11-15 each had a spelling pattern of its own, and each
 // missed forms another knew): the words that launch it (a shell, node, npx, npm exec or x, pnpm or yarn dlx, bun x,

@@ -79,10 +79,10 @@ Korean:
 
 Below it come the rules and risks the change touches, in full; then those it could not match, in full; then the rest
 (not triggered, group-wide, hot spots, flows, tests, users, where the code broke before), folded with their counts in the
-PR comment. Each item is in one place, and nothing is left out. The language is `--lang` (`ko`, `en`), else the one
-language of your personal labels (`prompt --labels ko`), else English; the Action takes the `language` input. Only the
-verdict's own words change: the map's rules and risks are shown as the map writes them. The notes the hook gives an
-agent come in the same order: what to do, what was not seen, other repositories, then the rules and risks.
+PR comment. Each item is in one place, and nothing is left out. The language is `--lang` (`ko`, `en`), else English;
+the Action takes the `language` input. Only the verdict's own words change: the map's rules and
+risks are shown as the map writes them. The notes the hook gives an agent come in the same order: what to do, what was
+not seen, other repositories, then the rules and risks.
 
 ### Where the code broke before
 
@@ -259,23 +259,6 @@ there and names each item not done, most often first, and each rule and risk the
 answer, and how many answers the stop did not find borne out. `npx readfirst audit` names the rules and risks that
 3 sessions or more answered and more than half of them last answered `not-this`: each is wider than what it is about
 (a session the gate asked and that gave no answer is not counted). Nothing leaves the machine.
-
-### See the map
-
-```sh
-npx readfirst view               # the map as a city in one HTML page: .readfirst/local/view.html
-```
-
-![vercel/ai as a city: each workspace package is a neighbourhood, and the panel shows the rules for one file](readfirst-city.jpg)
-
-Groups are neighbourhoods, files are buildings (taller when more code depends on them), and traffic between
-neighbourhoods is the imports between them. A red-lit building has a risk on it; an amber one is under a rule. Point at a
-building to see its read list. The page loads three.js from a CDN.
-
-Labels for yourself: `npx readfirst prompt --labels ko` (or `en`, ...) gives your agent a brief to write
-`.readfirst/local/labels/ko.json`. It holds a translation of the map in technical terms and plain notes for people new
-to the code. The view then has a switch between the two. `.readfirst/local/` is added to `.git/info/exclude`, so labels
-stay on your machine and never reach the team's map.
 
 ### Audit the whole repository
 

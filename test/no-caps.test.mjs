@@ -11,7 +11,6 @@ import { main, runHook, runStopHook } from '../src/cli.mjs';
 import { MARKER, commentBody, runAction } from '../src/action.mjs';
 import { MAP_FORMAT } from '../src/map.mjs';
 import { importEdges } from '../src/imports.mjs';
-import { viewData } from '../src/view.mjs';
 
 const OLD = '2020-01-01T00:00:00Z';
 function repo(files, { branch = 'main' } = {}) {
@@ -83,15 +82,6 @@ test('a deleted file names every file that still imports it', () => {
   const why = JSON.parse(run(root, 'diff', '--base', 'main', '--json').out).notCovered[0].why;
   for (const i of range(7)) assert.match(why, new RegExp(`src/b${i}\\.js`, 'u'));
   assert.doesNotMatch(why, /more/u);
-});
-
-test('view: a file used by more than five files counts all of them', () => {
-  const files = ['src/a.js', ...range(8).map((i) => `src/u${i}.js`)];
-  const text = (f) => (f === 'src/a.js' ? 'export const a = 1;\n' : "import { a } from './a.js';\n");
-  const map = { format: MAP_FORMAT, groups: [{ id: 'src', title: 'src', files: ['src/**'] }] };
-  const data = viewData({ map, files, imports: importEdges(files, text) });
-  const row = data.groups ? JSON.stringify(data) : '';
-  assert.match(row, /"users":8\b/u, 'eight direct users');
 });
 
 test('PR comment: problems, fixes and placed files are listed whole', () => {

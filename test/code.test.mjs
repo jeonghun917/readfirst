@@ -338,14 +338,17 @@ test('own code: a top-level function or class ends at a closing brace at column 
   }
 });
 
-test('own code: the page script inside a template is text, not declarations', () => {
-  // src/view-city.mjs builds an HTML page whose <script> is written inside a template literal.
-  const body = readFileSync('src/view-city.mjs', 'utf8');
+test('a page script inside a template is text, not declarations', () => {
+  // A function that returns an HTML page whose <script> is written inside a template literal (until 2026-12-19 this read
+  // the map view's own page, src/view-city.mjs).
+  const script = Array.from({ length: 30 }, (_, i) => `  ${['function', 'const', 'let', 'var'][i % 4]} ${i % 4 === 0 ? `f${i}() {}` : `v${i} = ${i};`}`);
+  const body = ['export function pageHtml(data) {', '  return `<!doctype html><script>', ...script, '</script>`;', '}', 'export const after = 1;'].join('\n');
   const rows = lex(body.split('\n'), 'js');
-  const inTemplate = rows.filter((r) => r.startsIn === 'template' && /^\s*(?:function|const|let|var)\s/u.test(r.text)).length;
-  assert.ok(inTemplate > 20, 'the page script is still written inside a template');
-  const view = declarations('src/view-city.mjs', body).find((d) => d.name === 'viewHtmlCity');
-  assert.ok(view.end - view.line > 200, `viewHtmlCity holds its whole template (lines ${view.line} to ${view.end})`);
+  assert.equal(rows.filter((r) => r.startsIn === 'template' && /^\s*(?:function|const|let|var)\s/u.test(r.text)).length, 30, 'the page script is inside a template');
+  const decls = declarations('src/page.mjs', body);
+  assert.deepEqual(decls.map((d) => d.name), ['pageHtml', 'after']);
+  assert.equal(decls[0].end - decls[0].line, 33, 'pageHtml holds its whole template, to its closing brace');
+
 });
 
 // ---- Parameters (declarations with params: true): the names each parameter binds, read to the bracket that closes

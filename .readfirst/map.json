@@ -41,7 +41,7 @@
           ]
         },
         {
-          "text": "`check` reports map problems and exits 1. prompt goes through loadMap, which settles the map as check does (settleMap) and throws (exit 2 from bin) only on what check fails on. read, diff, view, verify and export --cursor use loadMapLenient (read and diff, and the PreToolUse hook and audit, also work with no map at all: they then show only where the code broke before, from git history, and `readList` gets a null map): they only note on stderr when the map is behind the code (files in no group, patterns for deleted files) and still throw when the map is broken in itself (mapProblems with placement: false) - src/repo.mjs:71",
+          "text": "`check` reports map problems and exits 1. prompt goes through loadMap, which settles the map as check does (settleMap) and throws (exit 2 from bin) only on what check fails on. read, diff, verify and export --cursor use loadMapLenient (read and diff, and the PreToolUse hook and audit, also work with no map at all: they then show only where the code broke before, from git history, and `readList` gets a null map): they only note on stderr when the map is behind the code (files in no group, patterns for deleted files) and still throw when the map is broken in itself (mapProblems with placement: false) - src/repo.mjs:71",
           "files": [
             "src/repo.mjs",
             "bin/**"
@@ -488,9 +488,6 @@
         "src/imports.mjs",
         "src/langs.mjs",
         "src/readlist.mjs",
-        "src/view.mjs",
-        "src/view-city.mjs",
-        "src/labels.mjs",
         "src/audit.mjs",
         "src/find.mjs",
         "src/held.mjs",
@@ -560,35 +557,6 @@
           "text": "readlist.mjs and settleMap (map.mjs) read fixMap's change messages (`groups.<id>: added <pattern>`): readlist for the 'would add it to group' hint, settleMap to tell a new top-level folder from a file beside placed ones; rewording those messages silently breaks both"
         },
         {
-          "text": "labels are personal: they live in .readfirst/local/, which keepLocal adds to .git/info/exclude; reading labels from anywhere else, or writing them into the map, would hand one person's notes to the whole team",
-          "files": [
-            "src/labels.mjs",
-            "src/cli.mjs",
-            "src/repo.mjs",
-            "src/verify.mjs",
-            "src/notes.mjs",
-            "src/hook-state.mjs",
-            "src/hook-notes.mjs",
-            "src/hook-gate.mjs",
-            "src/hook-stop.mjs",
-            "src/install.mjs"
-          ]
-        },
-        {
-          "text": "the view page (`viewHtmlCity`) loads three.js 0.160.0 from cdn.jsdelivr.net (`THREE`) through an import map; without network it shows only the WebGL/connection notice",
-          "files": [
-            "src/view-city.mjs"
-          ]
-        },
-        {
-          "text": "the view page (`viewHtmlCity`) only has interface strings for en and ko, and the language switch only toggles between them: a labels file for any other language (e.g. `prompt --labels ja`) is read and inlined but never shown, and the plain/technical switch appears only when the current language's file has \"plain\"",
-          "files": [
-            "src/view-city.mjs",
-            "src/view.mjs",
-            "src/labels.mjs"
-          ]
-        },
-        {
           "text": "check, read, diff, verify and the Action settle a map that is only behind the code the way fix would (settleMap) and pass; only what fix cannot place, broken rules and new top-level folders fail. Making them strict again breaks every PR that adds a file",
           "files": [
             "src/map.mjs",
@@ -642,8 +610,7 @@
         {
           "text": "readList lists every test and direct user unless a limit is passed (`read --limit`, the Action's `limit` input), and `truncated` says how many a limit cut. No caller passes a limit of its own any more (the hook passed 10, view 5 and the Action 30 before 0.27.1, and view counted the five as all the users): a new caller that cuts a list must say what it cut.",
           "files": [
-            "src/readlist.mjs",
-            "src/view.mjs"
+            "src/readlist.mjs"
           ]
         },
         {
@@ -675,7 +642,7 @@
           ]
         },
         {
-          "text": "Every file readfirst writes in a user's checkout goes through a check that the real path stays inside the repository: mustBeInside (src/repo.mjs: init, fix, export --cursor, verify --record, view), outsideRepo (src/agents.mjs: setup, hook --install) or, for setup --git, the `ok` check in src/git-hooks.mjs, which resolves the real path of the hooks folder and of each hook file and allows only the repository and its git folder. A CLAUDE.md, .claude, .cursor or .github that is a symlink to a place outside would otherwise be written through, into the user's home or another project (setup until 0.26.4, readfirst#130; export, init, fix and view until 0.26.5, readfirst#132, security). A new write, or a new file setup or export touches, needs the same check and a test with a symlinked folder and a symlinked file.",
+          "text": "Every file readfirst writes in a user's checkout goes through a check that the real path stays inside the repository: mustBeInside (src/repo.mjs: init, fix, export --cursor, verify --record), outsideRepo (src/agents.mjs: setup, hook --install) or, for setup --git, the `ok` check in src/git-hooks.mjs, which resolves the real path of the hooks folder and of each hook file and allows only the repository and its git folder. A CLAUDE.md, .claude, .cursor or .github that is a symlink to a place outside would otherwise be written through, into the user's home or another project (setup until 0.26.4, readfirst#130; export, init, fix and view until 0.26.5, readfirst#132, security). A new write, or a new file setup or export touches, needs the same check and a test with a symlinked folder and a symlinked file.",
           "files": [
             "src/agents.mjs",
             "src/export.mjs",
@@ -689,7 +656,6 @@
             "src/repo.mjs",
             "src/agents.mjs",
             "src/action.mjs",
-            "src/labels.mjs",
             "src/imports.mjs",
             "src/langs.mjs"
           ]
@@ -709,12 +675,11 @@
           ]
         },
         {
-          "text": "A group risk with `files` shows for those files in any group (risksNaming in src/map.mjs, used by readList, audit, view and export --cursor; 0.27.2). Before, only the file's own group was read, so a risk naming a file of another group showed for no file and check passed. unshownRisks lists risks whose text names a tracked file that does not show them: `about` (named in the first clause, before the first : ; , or '. ') is listed first and fails check --strict; a later mention is listed after and never fails. A new reader of group risks must go through risksNaming, or cross-group risks go unseen there again.",
+          "text": "A group risk with `files` shows for those files in any group (risksNaming in src/map.mjs, used by readList, audit and export --cursor; 0.27.2). Before, only the file's own group was read, so a risk naming a file of another group showed for no file and check passed. unshownRisks lists risks whose text names a tracked file that does not show them: `about` (named in the first clause, before the first : ; , or '. ') is listed first and fails check --strict; a later mention is listed after and never fails. A new reader of group risks must go through risksNaming, or cross-group risks go unseen there again.",
           "files": [
             "src/map.mjs",
             "src/readlist.mjs",
             "src/audit.mjs",
-            "src/view.mjs",
             "src/export.mjs",
             "src/cli.mjs",
             "src/repo.mjs",
@@ -1078,7 +1043,7 @@
     },
     {
       "id": "only-init-and-fix-write",
-      "rule": "only `readfirst init`, `readfirst setup`, `readfirst fix`, `readfirst hook --install` and `readfirst view` write files in the checkout: init writes the map (never over an existing one without --force) and, with --agent, does what setup does, and with --ci .github/workflows/readfirst.yml (never over an existing one); setup --git adds one line to the pre-commit and pre-push hooks inside the repository or its git folder (src/git-hooks.mjs); setup adds the read-first line to agent notes files and readfirst's entry to the project's own agent configs (.claude/settings.json, .cursor/mcp.json, .vscode/mcp.json, .gemini/settings.json, .codex/config.toml, opencode.json), keeping what is there and never rewriting a file it cannot parse, and never writes outside the checkout (the user's home folder is printed, not written); fix writes only the map; hook --install writes only .claude/settings.json and keeps what is already there; view writes only under .readfirst/local/ (the page) and adds one line to this clone's .git/info/exclude, never anything git tracks; the plain `hook` writes only its state file and its cache (src/hook-cache.mjs) in the temp folder; `hook --stop` writes only a line in that state file (the checks it said did not run) and one line per stop in readfirst-acted.jsonl in the temp folder (step 4: asked, done, not done) and runs only the base branch's check commands, like verify; check, prompt (with or without --labels), read, diff, find, answer, audit, scan, pending and the mcp server never change the checkout; export --cursor writes and removes only .cursor/rules/readfirst-*.mdc; verify writes nothing itself except, with --record, .readfirst/held.json (which rules held, at which commit), and only runs the commands the map lists, which may write as they would when run by hand; the Action writes nothing in the checkout, and with auto-fix only commits the map that fix would write to the PR branch through the API",
+      "rule": "only `readfirst init`, `readfirst setup`, `readfirst fix` and `readfirst hook --install` write files in the checkout: init writes the map (never over an existing one without --force) and, with --agent, does what setup does, and with --ci .github/workflows/readfirst.yml (never over an existing one); setup --git adds one line to the pre-commit and pre-push hooks inside the repository or its git folder (src/git-hooks.mjs); setup adds the read-first line to agent notes files and readfirst's entry to the project's own agent configs (.claude/settings.json, .cursor/mcp.json, .vscode/mcp.json, .gemini/settings.json, .codex/config.toml, opencode.json), keeping what is there and never rewriting a file it cannot parse, and never writes outside the checkout (the user's home folder is printed, not written); fix writes only the map; hook --install writes only .claude/settings.json and keeps what is already there; the plain `hook` writes only its state file and its cache (src/hook-cache.mjs) in the temp folder; `hook --stop` writes only a line in that state file (the checks it said did not run) and one line per stop in readfirst-acted.jsonl in the temp folder (step 4: asked, done, not done) and runs only the base branch's check commands, like verify; check, prompt, read, diff, find, answer, audit, scan, pending and the mcp server never change the checkout; export --cursor writes and removes only .cursor/rules/readfirst-*.mdc; verify writes nothing itself except, with --record, .readfirst/held.json (which rules held, at which commit), and only runs the commands the map lists, which may write as they would when run by hand; the Action writes nothing in the checkout, and with auto-fix only commits the map that fix would write to the PR branch through the API",
       "why": "agents run read and diff freely before every change, and the hook runs before every edit, so it must not touch the working tree",
       "files": [
         "src/cli.mjs",
