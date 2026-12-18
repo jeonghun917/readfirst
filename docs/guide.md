@@ -25,7 +25,7 @@ In a monorepo, each workspace package with its own `package.json` becomes a grou
 (`pnpm --filter @acme/db test`, `yarn workspace …`, `npm test -w …`), so `verify` runs that package's tests, not the
 whole repository's, and its description becomes the group's title.
 
-The first map is the part nobody gets to. [readfirst-app](https://readfirst-cloud.vercel.app/) can write it for you: it
+The first map is the part nobody gets to. [readfirst-app](https://readfirst.uk/) can write it for you: it
 reads the repository and your notes, and opens the map as a pull request with the file and line behind every risk.
 The free hosted fill (once per account) is paused until readfirst has three paying subscribers; see [Hosted](#hosted-readfirst-app).
 
@@ -546,13 +546,13 @@ Everything above is free and stays free. The GitHub App adds the parts that take
   each merge, a small PR when the map needs it; on every pull request, a comment on the lines that look like they break
   a rule in your map. When that map PR waits a week or ten merges, `npx readfirst pending` and the Claude Code hook
   say so (from your clone's refs, no network), and the app reminds you on the PR once a week.
-  [Get Pro](https://readfirst-cloud.vercel.app/#pricing).
+  [Get Pro](https://readfirst.uk/#pricing).
 - **Map setup, $290 once:** we write the first maps for up to 3 repositories from your code, its history, your docs and
   a short email Q&A, and send them as pull requests with the Action and your agent's setup. No calls; 5 business days;
-  first month of Pro included. [Book a setup](https://readfirst-cloud.vercel.app/#pricing).
+  first month of Pro included. [Book a setup](https://readfirst.uk/#pricing).
 
 The CLI, hook, MCP server and Action never send your code anywhere. What the app reads and keeps is listed on
-[the site](https://readfirst-cloud.vercel.app/#your-code).
+[the site](https://readfirst.uk/#your-code).
 
 ## What it caught
 

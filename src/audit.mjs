@@ -258,7 +258,7 @@ function brokeMostRows(map, log, files) {
   });
 }
 
-export const PRO_LINE = 'A whole-repository scan for results thrown away (a filter, replace or strip whose result is dropped, so the line does nothing) runs on readfirst Pro: https://readfirst-cloud.vercel.app/#pricing';
+export const PRO_LINE = 'A whole-repository scan for results thrown away (a filter, replace or strip whose result is dropped, so the line does nothing) runs on readfirst Pro: https://readfirst.uk/#pricing';
 
 export function auditText(a) {
   const out = [`# readfirst audit: ${a.files} files${a.commit ? ` at ${a.commit.slice(0, 7)}` : ''}`, ''];

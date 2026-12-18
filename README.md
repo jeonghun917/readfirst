@@ -37,7 +37,7 @@ No server, no account, no model calls. It reads your git checkout and the map.
 
 ## Free and hosted
 
-|  | Free (MIT) | Pro, $39 a month ([readfirst-app](https://readfirst-cloud.vercel.app/)) |
+|  | Free (MIT) | Pro, $39 a month ([readfirst-app](https://readfirst.uk/)) |
 |---|---|---|
 | Where it runs | your machine and your CI; your code goes nowhere | the readfirst-app GitHub App reads your repositories on our server |
 | The map | `init` writes a first one; you keep it | written for you from the code and its history (the free hosted fill is paused until three paying subscribers), and kept in step after each merge |

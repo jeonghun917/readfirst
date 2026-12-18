@@ -48,6 +48,6 @@ export function scanTextReport(r) {
     for (const f of r.findings) lines.push(`- \`${f.file}:${f.line}\` ${f.code.length > 100 ? `${f.code.slice(0, 99)}…` : f.code}`, `  ${f.why}`);
   }
   lines.push('', `Shapes: ${r.shapes.join(', ')}. Each was a real bug in a public repository first; a match is a place to look, not a verdict.`,
-    'The hosted version checks more shapes (security ones included) on every pull request: https://readfirst-cloud.vercel.app');
+    'The hosted version checks more shapes (security ones included) on every pull request: https://readfirst.uk');
   return `${lines.join('\n')}\n`;
 }
