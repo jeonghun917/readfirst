@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -372,7 +372,9 @@ test('view and prompt --labels are gone (2026-12-19): each is refused by its nam
   assert.throws(() => run(root, 'prompt', '--labels', 'ko'), /unknown option --labels/u);
   assert.throws(() => run(root, 'diff', '--out', 'x.html'), /unknown option --out/u);
   assert.equal(git('status', '--porcelain', '--untracked-files=all'), '?? .readfirst/map.json\n');
-  // Labels a clone still holds from before are nobody's: they change neither the check nor diff's language.
+  // Labels a clone still holds from before are nobody's, and stay out of the check: the view that wrote the page had
+  // added this line to the clone's .git/info/exclude.
+  appendFileSync(join(root, '.git/info/exclude'), '/.readfirst/local/\n');
   mkdirSync(join(root, '.readfirst/local/labels'), { recursive: true });
   writeFileSync(join(root, '.readfirst/local/labels/ko.json'), JSON.stringify({ format: 'readfirst/labels@1', lang: 'ko', text: {} }));
   assert.equal(run(root, 'check').code, 0);

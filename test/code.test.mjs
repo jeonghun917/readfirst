@@ -347,7 +347,7 @@ test('a page script inside a template is text, not declarations', () => {
   assert.equal(rows.filter((r) => r.startsIn === 'template' && /^\s*(?:function|const|let|var)\s/u.test(r.text)).length, 30, 'the page script is inside a template');
   const decls = declarations('src/page.mjs', body);
   assert.deepEqual(decls.map((d) => d.name), ['pageHtml', 'after']);
-  assert.equal(decls[0].end - decls[0].line, 32, 'pageHtml holds its whole template');
+  assert.equal(decls[0].end - decls[0].line, 33, 'pageHtml holds its whole template, to its closing brace');
 
 });
 

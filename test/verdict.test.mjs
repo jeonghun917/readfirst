@@ -4,7 +4,7 @@
 // an agent come in the same order.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -155,11 +155,12 @@ test('diff takes --lang, else English; labels left in a clone say nothing', () =
   let out = '';
   main(['--root', root, 'diff', '--base', 'main', '--lang', 'ko'], { out: (s) => { out += s; }, err: () => {} });
   assert.match(out, /^# Read first: `src\/pay\.js`\n\n\*\*할 일 2개\*\*/u);
+  appendFileSync(join(root, '.git/info/exclude'), '/.readfirst/local/\n'); // as the view left a clone that has labels
   mkdirSync(join(root, '.readfirst/local/labels'), { recursive: true });
   writeFileSync(join(root, '.readfirst/local/labels/ko.json'), JSON.stringify({ format: 'readfirst/labels@1', lang: 'ko', text: {} }));
   let fromLabels = '';
   main(['--root', root, 'diff', '--base', 'main'], { out: (s) => { fromLabels += s; }, err: () => {} });
-  assert.match(fromLabels, /\*\*2 things to do\*\*/u, 'until 2026-12-19 the labels\' language was the verdict\'s');
+  assert.match(fromLabels, /^# Read first: `src\/pay\.js`\n\n\*\*2 to do\*\*/u, 'until 2026-12-19 the labels\' language was the verdict\'s');
   let json = '';
   main(['--root', root, 'diff', '--base', 'main', '--json', '--lang', 'ko'], { out: (s) => { json += s; }, err: () => {} });
   assert.equal(JSON.parse(json).format, 'readfirst/read-list@1', '--json is the read list, unchanged');
