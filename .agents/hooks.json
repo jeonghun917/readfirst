@@ -1,0 +1,23 @@
+{
+  "readfirst": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./hooks/readfirst-agy.mjs gate",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node ./hooks/readfirst-agy.mjs stop --timeout 1800",
+        "timeout": 1830
+      }
+    ]
+  }
+}
