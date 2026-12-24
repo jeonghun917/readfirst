@@ -899,6 +899,8 @@
         "package-lock.json",
         ".claude/**",
         "CLAUDE.md",
+        ".agents/**",
+        "AGENTS.md",
         ".agent-marketplace.json",
         ".claude-plugin/**",
         "plugins/**"
