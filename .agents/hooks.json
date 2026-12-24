@@ -2,7 +2,7 @@
   "readfirst": {
     "PreToolUse": [
       {
-        "matcher": "edit_file|write_file|run_command|replace_file_content|multi_replace_file_content|write_to_file",
+        "matcher": "*",
         "hooks": [
           {
             "type": "command",
@@ -16,7 +16,7 @@
       {
         "type": "command",
         "command": "node ./hooks/readfirst-agy.mjs stop --timeout 1800",
-        "timeout": 1800
+        "timeout": 1830
       }
     ]
   }
